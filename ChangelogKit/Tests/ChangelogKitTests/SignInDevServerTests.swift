@@ -13,7 +13,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 /// may go: the server takes the app's registration and its request, and
 /// sends the sheet to the consent page. The rest (signing in on the page,
 /// the owner's Allow) is the owner's, and the server's own tests.
-@Suite(.enabled(if: DevServer.enabled), .serialized)
+@Suite(.enabled(if: DevServer.enabled, "Requires a local dev server and CHANGELOG_DEV_TOKEN."), .serialized)
 struct SignInDevServerTests {
   @Test func theServerTakesTheAppsRequest() async throws {
     let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)

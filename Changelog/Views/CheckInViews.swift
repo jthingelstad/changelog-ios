@@ -34,7 +34,7 @@ struct CheckInSection: View {
   @Environment(AppModel.self) private var model
   @Environment(\.openURL) private var openURL
   @State private var confirmDelete = false
-  @State private var deleteKey = RequestKey<String>()
+  @State private var deleteKey = RequestKey<CheckInWrite>()
   @State private var deleted: String?
   @State private var problem: String?
   private let recorder = CheckInRecorder.shared
@@ -81,7 +81,7 @@ struct CheckInSection: View {
   private func deleteAll() async {
     problem = nil
     deleted = nil
-    let key = deleteKey.key(for: "all")
+    let key = deleteKey.key(for: .deleteAll)
     do throws(APIError) {
       let count = try await model.deleteAllCheckIns(idempotencyKey: key)
       deleteKey.reset()
@@ -117,8 +117,8 @@ struct RememberedPlacesView: View {
   @State private var deleting: Deleting?
   @State private var nothingAt: String?
   @State private var busy = false
-  @State private var saveKey = RequestKey<String>()
-  @State private var deleteKey = RequestKey<String>()
+  @State private var saveKey = RequestKey<CheckInWrite>()
+  @State private var deleteKey = RequestKey<CheckInWrite>()
 
   private var canChange: Bool { model.me?.token.changesAll == true }
 
@@ -231,7 +231,7 @@ struct RememberedPlacesView: View {
   }
 
   private func rename(_ place: RememberedPlace) async {
-    let key = saveKey.key(for: place.id + "=" + newName)
+    let key = saveKey.key(for: .renamePlace(id: place.id, name: newName))
     do throws(APIError) {
       try await model.rename(place, as: newName, idempotencyKey: key)
       saveKey.reset()
@@ -243,7 +243,7 @@ struct RememberedPlacesView: View {
   }
 
   private func forget(_ place: RememberedPlace) async {
-    let key = saveKey.key(for: place.id)
+    let key = saveKey.key(for: .forgetPlace(id: place.id))
     do throws(APIError) {
       try await model.forget(place, idempotencyKey: key)
       saveKey.reset()
@@ -262,7 +262,7 @@ struct RememberedPlacesView: View {
     problem = nil
     deleted = nil
     set(place.id) { $0.ignored = on }
-    let key = saveKey.key(for: "\(place.id) ignored=\(on)")
+    let key = saveKey.key(for: .ignorePlace(id: place.id, ignored: on))
     do throws(APIError) {
       let changed = try await model.setIgnored(place, on, idempotencyKey: key)
       saveKey.reset()
@@ -308,7 +308,7 @@ struct RememberedPlacesView: View {
     busy = true
     defer { busy = false }
     problem = nil
-    let key = deleteKey.key(for: "\(asked.place.id) count=\(asked.count)")
+    let key = deleteKey.key(for: .deleteAtPlace(id: asked.place.id, count: asked.count))
     do throws(APIError) {
       let gone = try await model.deleteCheckIns(at: asked.place, count: asked.count, idempotencyKey: key)
       deleteKey.reset()
@@ -346,8 +346,8 @@ private struct PlaceTagsView: View {
   @State private var said: String?
   @State private var problem: String?
   @State private var busy = false
-  @State private var saveKey = RequestKey<String>()
-  @State private var tagKey = RequestKey<String>()
+  @State private var saveKey = RequestKey<CheckInWrite>()
+  @State private var tagKey = RequestKey<CheckInWrite>()
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -391,7 +391,7 @@ private struct PlaceTagsView: View {
     problem = nil
     said = nil
     let before = place.tags
-    let key = saveKey.key(for: "\(place.id)=" + next.map(\.key).joined(separator: " "))
+    let key = saveKey.key(for: .placeTags(id: place.id, CheckInTagUpdate(next)))
     do throws(APIError) {
       let saved = try await model.setTags(place, next, idempotencyKey: key)
       saveKey.reset()
@@ -415,7 +415,7 @@ private struct PlaceTagsView: View {
     busy = true
     defer { busy = false }
     problem = nil
-    let key = tagKey.key(for: "\(place.id) count=\(asked.count) " + asked.tags.map(\.key).joined(separator: " "))
+    let key = tagKey.key(for: .tagAtPlace(id: place.id, CheckInTagUpdate(asked.tags, count: asked.count)))
     do throws(APIError) {
       let tagged = try await model.tagCheckIns(at: place, with: asked.tags, count: asked.count, idempotencyKey: key)
       tagKey.reset()
@@ -452,8 +452,8 @@ struct CheckInPage: View {
   @State private var problem: String?
   @State private var naming = false
   @State private var confirmDelete = false
-  @State private var deleteKey = RequestKey<String>()
-  @State private var tagKey = RequestKey<String>()
+  @State private var deleteKey = RequestKey<CheckInWrite>()
+  @State private var tagKey = RequestKey<CheckInWrite>()
   @State private var busy = false
   @State private var tagTyping = TagTyping()
   @State private var tagging = false
@@ -561,7 +561,7 @@ struct CheckInPage: View {
     tagging = true
     defer { tagging = false }
     problem = nil
-    let key = tagKey.key(for: "\(stay.id)@\(stay.revision)=" + tags.map(\.key).joined(separator: " "))
+    let key = tagKey.key(for: .stayTags(id: stay.id, CheckInTagUpdate(tags, revision: stay.revision)))
     do throws(APIError) {
       self.stay = try await model.tag(stay, with: tags, idempotencyKey: key)
       tagKey.reset()
@@ -581,7 +581,7 @@ struct CheckInPage: View {
     busy = true
     defer { busy = false }
     problem = nil
-    let key = deleteKey.key(for: stay.id)
+    let key = deleteKey.key(for: .deleteStay(id: stay.id))
     do throws(APIError) {
       try await model.delete(stay, idempotencyKey: key)
       deleteKey.reset()
@@ -607,7 +607,7 @@ private struct CheckInNameForm: View {
   @State private var nearby: [Nearby] = []
   @State private var problem: String?
   @State private var busy = false
-  @State private var saveKey = RequestKey<String>()
+  @State private var saveKey = RequestKey<CheckInWrite>()
 
   init(stay: CheckIn, saved: @escaping (CheckIn) -> Void, cancel: @escaping () -> Void) {
     self.stay = stay
@@ -671,12 +671,13 @@ private struct CheckInNameForm: View {
     busy = true
     defer { busy = false }
     problem = nil
-    let key = saveKey.key(for: "\(value ?? "")|\(remembering)")
     do throws(APIError) {
       let named: CheckIn
       if remembering, let value {
+        let key = saveKey.key(for: .remember(id: stay.id, name: value, lat: stay.lat, lon: stay.lon))
         named = try await model.remember(stay, as: value, idempotencyKey: key)
       } else {
+        let key = saveKey.key(for: .nameStay(id: stay.id, revision: stay.revision, name: value))
         named = try await model.name(stay, as: value, idempotencyKey: key)
       }
       saveKey.reset()

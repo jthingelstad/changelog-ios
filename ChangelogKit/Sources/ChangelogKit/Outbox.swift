@@ -336,10 +336,22 @@ public enum OutboxRecipient: Sendable, Equatable {
   /// The account the token signed in now opens (`/v1/me`'s `account`).
   /// Items written under any other, or under none known, are held
   /// (`OutboxItem.isHeld`).
-  case account(String)
-  /// Every item: a share's own queue, sent as it is written, or a server
-  /// from before API 1.4.0, which names no account.
+  /// A share verified against a legacy server matches only an unstamped item.
+  case account(String?)
+  /// Every item in an unrestricted flush.
   case anyone
+}
+
+public extension Me {
+  /// Servers before API 1.4 did not stamp notes. A missing account on a
+  /// newer server cannot authorize a write, including one handed to the app.
+  var outboxRecipient: OutboxRecipient? {
+    if let account { return .account(account) }
+    let version = apiVersion.split(separator: ".")
+    guard version.count >= 2, version[0] == "1", let minor = Int(version[1]),
+          (0..<4).contains(minor) else { return nil }
+    return .account(nil)
+  }
 }
 
 /// What Release Notes answered for each kind of write.
@@ -510,15 +522,20 @@ public actor Outbox {
 
   /// Discarding a write the owner gave up on, and what goes after it in
   /// the same change (`OutboxItem.group`), which never goes without it.
-  /// Should the file not take the change, they come back after a relaunch
-  /// to be discarded again.
-  public func discard(_ id: UUID) {
-    guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+  /// The queue must be saved before any of its files can be removed.
+  @discardableResult
+  public func discard(_ id: UUID) -> Bool {
+    guard let i = items.firstIndex(where: { $0.id == id }) else { return true }
+    let before = items
     let ids = Set([id] + (items[i].group.map { group in items[(i + 1)...].filter { $0.group == group }.map(\.id) } ?? []))
     let gone = items.filter { ids.contains($0.id) }.flatMap(\.files)
     items.removeAll { ids.contains($0.id) }
-    try? save()
+    do { try save() } catch {
+      items = before
+      return false
+    }
     removeFiles(gone)
+    return true
   }
 
   /// Whether the item at `i` waits for one before it in the same change,
@@ -546,10 +563,13 @@ public actor Outbox {
 
   /// Removes files no queued note holds, except `keeping` (the draft's), and
   /// any a queue set aside may hold (all of them, should it not read).
-  public func sweep(keeping: Set<UUID> = []) {
+  public func sweep(keeping: Set<UUID> = [], shares: ShareInbox? = nil) {
+    // An older build may already have moved the only copy into this folder
+    // before saving its queue. The share manifest still owns that copy.
     guard let folder = filesFolder,
           let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)),
-          let aside = SetAside.contents(of: file.map(SetAside.files(of:)) ?? []) else { return }
+          let manifests = try? shares?.manifests() ?? [],
+          let aside = SetAside.contents(of: (file.map(SetAside.files(of:)) ?? []) + manifests) else { return }
     let held = Set(items.flatMap(\.files).map(\.id)).union(keeping)
     for name in names {
       if let id = UUID(uuidString: String(name.prefix(36))), held.contains(id) || SetAside.names(id, in: aside) { continue }

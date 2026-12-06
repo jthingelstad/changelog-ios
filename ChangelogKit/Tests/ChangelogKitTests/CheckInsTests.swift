@@ -11,6 +11,23 @@ import Testing
 
   // MARK: Reports
 
+  @Test func checkInRetryKeysFollowTheSubmittedTagSpellingAndDestination() throws {
+    let first = try Hashtags.spelling("Road Trip").get()
+    let changed = try Hashtags.spelling("ROAD TRIP").get()
+    #expect(first.key == changed.key)
+    var retry = RequestKey<CheckInWrite>()
+    let request = CheckInWrite.stayTags(id: "stay", CheckInTagUpdate([first], revision: 1))
+    let key = retry.key(for: request)
+    #expect(retry.key(for: request) == key)
+    let respelled = retry.key(for: .stayTags(id: "stay", CheckInTagUpdate([changed], revision: 1)))
+    #expect(respelled != key)
+    let revised = retry.key(for: .stayTags(id: "stay", CheckInTagUpdate([changed], revision: 2)))
+    #expect(revised != respelled)
+    let place = retry.key(for: .placeTags(id: "place", CheckInTagUpdate([changed])))
+    #expect(place != revised)
+    #expect(retry.key(for: .tagAtPlace(id: "place", CheckInTagUpdate([changed], count: 2))) != place)
+  }
+
   @Test func iOSsUnknownTimesAreLeftOut() throws {
     let arriving = try #require(CheckInReport.visit(arrival: Self.arrival, departure: .distantFuture, lat: 44.97, lon: -93.26,
                                                     accuracy: 50, timeZone: Self.chicago))

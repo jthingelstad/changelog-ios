@@ -311,8 +311,8 @@ xcodebuild -project Changelog.xcodeproj -scheme Changelog \
   -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-CI (`.github/workflows/test.yml`) runs them on every PR: the tests in
-Debug and optimized, since a TestFlight build is optimized. Actions are pinned
+CI (`.github/workflows/test.yml`) runs the package tests in Debug and optimized
+and compiles the app and UI tests for the simulator on every PR. Actions are pinned
 by commit SHA.
 
 `DevServerTests` runs the client against the real `/v1` and skips unless a
@@ -325,9 +325,8 @@ CHANGELOG_DEV_TOKEN=rn_... swift test --package-path ChangelogKit --filter DevSe
 ```
 
 It runs only against localhost, never production, because it writes.
-The printed token can't read notes, and the tests that read (`aReadingToken…`,
-`mapPins…`) return early without it, passing having checked nothing. For
-those, make a token with `notes:all` on the dev server's web Settings, signed
+Scope-dependent tests report a skip with the scope they need. To include
+archive reads and map pins, make a token with `notes:all` on the dev server's web Settings, signed
 in as its fictional ada@example.com (the code is at `/dev-mail/`), and pass that.
 `CHANGELOG_DEV_URL` (say `http://localhost:8792`) picks another port, for
 the tests and for a debug build launched with
