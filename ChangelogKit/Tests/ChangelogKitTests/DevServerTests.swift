@@ -17,13 +17,29 @@ enum DevServer {
   static let url = ProcessInfo.processInfo.environment["CHANGELOG_DEV_URL"].flatMap(URL.init(string:)) ?? APIClient.devServer
   /// Only with a token, and only against this Mac.
   static var enabled: Bool { token != nil && ["localhost", "127.0.0.1"].contains(url.host() ?? "") }
+  private static let capabilities = Task { () throws -> TokenInfo? in
+    guard enabled else { return nil }
+    return try await client().me().token
+  }
+  static let reading = ConditionTrait.enabled("Requires notes:read or notes:all on the local dev token.") {
+    try await capabilities.value?.readsAll == true
+  }
+  static let changing = ConditionTrait.enabled("Requires notes:all on the local dev token.") {
+    try await capabilities.value?.changesAll == true
+  }
+  static let media = ConditionTrait.enabled("Requires media:write on the local dev token.") {
+    try await capabilities.value?.scopes.contains("media:write") == true
+  }
+  static let upcoming = ConditionTrait.enabled("Requires upcoming on the local dev token.") {
+    try await capabilities.value?.scopes.contains("upcoming") == true
+  }
   static func client() -> APIClient {
     APIClient(baseURL: url, token: token ?? "", userAgent: "Changelog/0.1 (dev tests)",
               session: URLSession(configuration: .ephemeral))
   }
 }
 
-@Suite(.enabled(if: DevServer.enabled), .serialized)
+@Suite(.enabled(if: DevServer.enabled, "Requires a local dev server and CHANGELOG_DEV_TOKEN."), .serialized)
 struct DevServerTests {
   @Test func meDecodes() async throws {
     let me = try await DevServer.client().me()
@@ -118,9 +134,8 @@ struct DevServerTests {
     #expect(first.items.contains { $0.via == "token" && $0.client == "Changelog" })
   }
 
-  @Test func remindersDecode() async throws {
+  @Test(DevServer.upcoming) func remindersDecode() async throws {
     let client = DevServer.client()
-    guard try await client.me().token.scopes.contains("upcoming") else { return }
     let reminders = try await client.reminders()
     #expect(reminders.from <= reminders.through)
     for day in reminders.days {
@@ -132,9 +147,8 @@ struct DevServerTests {
   /// A note with a photo and no words, its spot named as it sends; then one
   /// with a business picked from Here; then one whose upload is gone, which
   /// is made again once under a new key.
-  @Test func filesAndPlaces() async throws {
+  @Test(DevServer.media) func filesAndPlaces() async throws {
     let client = DevServer.client()
-    guard try await client.me().token.scopes.contains("media:write") else { return }
     let folder = FileManager.default.temporaryDirectory.appending(path: "changelog dev " + UUID().uuidString, directoryHint: .isDirectory)
     let outbox = Outbox(file: nil, files: folder)
     let prepare: Outbox.Preparer = { item, folder throws(APIError) in try await client.prepare(item, files: folder) }
@@ -175,9 +189,8 @@ struct DevServerTests {
 
   /// Files put on and taken off a note already filed, in the order a
   /// NoteChange gives, and a note with no words never left with no file.
-  @Test func filesOnAndOffAFiledNote() async throws {
+  @Test(DevServer.media) func filesOnAndOffAFiledNote() async throws {
     let client = DevServer.client()
-    guard try await client.me().token.scopes.contains("media:write") else { return }
     let folder = FileManager.default.temporaryDirectory.appending(path: "changelog dev " + UUID().uuidString, directoryHint: .isDirectory)
     let outbox = Outbox(file: nil, files: folder)
     let prepare: Outbox.Preparer = { item, folder throws(APIError) in try await client.prepare(item, files: folder) }
@@ -259,8 +272,11 @@ struct DevServerTests {
     let row = try #require(rows.first { $0.kind == "note.added" && $0.note == made.note.id })
     #expect(row.tokenId == tokenId)
     #expect(TodayWords.isMine(row, token: me.token))
+  }
 
-    guard me.token.scopes.contains("media:write") else { return }
+  @Test(DevServer.media) func aHeldUploadMovesOnlyWhenItsAccountIsChosen() async throws {
+    let client = DevServer.client()
+    let account = try #require(try await client.me().account)
     let folder = FileManager.default.temporaryDirectory.appending(path: "changelog dev " + UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: folder) }
     let outbox = Outbox(file: nil, files: folder)
@@ -295,12 +311,10 @@ struct DevServerTests {
     return out as Data
   }
 
-  /// Needs a token that may read every note. The dev server's own can't, so
-  /// this checks nothing with that one: make one on its Settings page.
-  @Test func aReadingTokenReadsTheArchive() async throws {
+  /// Needs a token that may read every note, made on the dev server’s Settings page.
+  @Test(DevServer.reading) func aReadingTokenReadsTheArchive() async throws {
     let client = DevServer.client()
     let me = try await client.me()
-    guard me.token.readsAll else { return }
     let words = "Read from anywhere \(UUID().uuidString.prefix(6))"
     let made = try await client.createNote(NoteRequest(text: words), idempotencyKey: UUID().uuidString.lowercased()).note
     let today = try await client.notes(from: made.date, to: made.date, urls: true)
@@ -320,9 +334,8 @@ struct DevServerTests {
   }
 
   /// Search by a word and by a tag finds the note, and On this day reads.
-  @Test func aReadingTokenSearches() async throws {
+  @Test(DevServer.reading) func aReadingTokenSearches() async throws {
     let client = DevServer.client()
-    guard try await client.me().token.readsAll else { return }
     let mark = "find\(UUID().uuidString.prefix(6).lowercased())"
     let made = try await client.createNote(NoteRequest(text: "Looked for \(mark) at the lake #\(mark)tag"),
                                            idempotencyKey: UUID().uuidString.lowercased()).note
@@ -340,9 +353,8 @@ struct DevServerTests {
 
   /// The map's pins (API 1.19.0): each says when its note was written, and
   /// words or a tag keep the pins of the notes a search finds.
-  @Test func mapPinsFindWordsAndTags() async throws {
+  @Test(DevServer.reading) func mapPinsFindWordsAndTags() async throws {
     let client = DevServer.client()
-    guard try await client.me().token.readsAll else { return }
     let mark = "pin\(UUID().uuidString.prefix(6).lowercased())"
     let place = try await client.here(Spot(lat: 46.79, lon: -92.1, accuracyM: 30)).place
     let lake = try await client.createNote(NoteRequest(text: "By the \(mark) shore #\(mark)tag", place: place),
@@ -433,9 +445,8 @@ struct DevServerTests {
   /// Ignore this location (API 1.20.0): no stop there is kept, the ones there
   /// hide and come back, and Delete existing check-ins here goes only for the
   /// count shown. Needs a token that may change every note.
-  @Test func anIgnoredPlaceKeepsNothingAndHidesWhatIsThere() async throws {
+  @Test(DevServer.changing) func anIgnoredPlaceKeepsNothingAndHidesWhatIsThere() async throws {
     let client = DevServer.client()
-    guard try await client.me().token.changesAll else { return }
     func key() -> String { UUID().uuidString.lowercased() }
     // A spot of its own, well away from the other tests' stops.
     let (lat, lon) = (47.0207, -91.6707)

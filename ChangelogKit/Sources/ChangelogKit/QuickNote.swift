@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A note sent from outside the app's screens: the share sheet, or a
@@ -19,19 +20,48 @@ public enum QuickNote {
     case noToken
   }
 
+  /// The app publishes this only after /v1/me identifies the client. It lets a
+  /// share verify its stamped account even when the daily read quota is spent.
+  /// Only the verification code is shared. The credential stays in the Keychain.
+  public static func rememberAccount(_ me: Me, for client: APIClient, in defaults: UserDefaults? = AppGroup.defaults) {
+    defaults?.set(me.account, forKey: AppGroup.accountKey)
+    let proof = me.outboxRecipient == nil ? nil : accountProof(for: me.account, client: client)
+    defaults?.set(proof, forKey: accountProofKey)
+  }
+
+  static func accountProof(for account: String?, client: APIClient) -> Data {
+    let message = client.baseURL.absoluteString + "\0" + (account.map { "account:" + $0 } ?? "legacy")
+    let key = SymmetricKey(data: Data(client.token.utf8))
+    return Data(HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key))
+  }
+
+  public static let accountProofKey = "share.verified-account"
+
   /// Sends `share`'s queue, giving up after `deadline`, and hands what is
   /// left to the app.
   public static func send(_ share: (outbox: Outbox, file: URL), from inbox: ShareInbox, with client: APIClient?,
-                          within deadline: Duration) async -> Outcome {
+                          within deadline: Duration,
+                          accountProof: Data? = AppGroup.defaults?.data(forKey: accountProofKey)) async -> Outcome {
     guard let client else {
       inbox.close(share.file, sent: false)
       return .noToken
     }
     let outbox = share.outbox
-    let sending = Task {
-      await outbox.flush(prepare: { item, folder throws(APIError) in try await client.prepare(item, files: folder) }) {
-        item throws(APIError) in try await client.perform(item)
+    let sending = Task { () -> FlushReport in
+      guard let item = await outbox.waiting.first else { return FlushReport() }
+      let account = item.account
+      if accountProof != Self.accountProof(for: account, client: client) {
+        // A share may be the first thing opened after an upgrade, or the
+        // Keychain may have changed since this note was stamped.
+        do throws(APIError) {
+          guard try await client.me().outboxRecipient == .account(account) else { return FlushReport() }
+        } catch { return FlushReport(stopped: error) }
       }
+      guard !Task.isCancelled else { return FlushReport() }
+      // A verified server before API 1.4 has no account id.
+      return await outbox.flush(for: .account(account), prepare: { item, folder throws(APIError) in
+        try await client.prepare(item, files: folder)
+      }) { item throws(APIError) in try await client.perform(item) }
     }
     let timer = Task {
       try? await Task.sleep(for: deadline)

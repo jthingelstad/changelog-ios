@@ -81,9 +81,12 @@ public struct ShareInbox: Sendable {
     if sent {
       try? FileManager.default.removeItem(at: file)
     } else {
-      let ready = folder.appending(path: file.lastPathComponent.replacingOccurrences(of: ".sending.json", with: ".json"))
-      try? FileManager.default.moveItem(at: file, to: ready)
+      try? FileManager.default.moveItem(at: file, to: ready(file))
     }
+  }
+
+  private func ready(_ file: URL) -> URL {
+    folder.appending(path: file.lastPathComponent.replacingOccurrences(of: ".sending.json", with: ".json"))
   }
 
   /// Moves every share the extension finished with into `outbox`, files
@@ -92,12 +95,17 @@ public struct ShareInbox: Sendable {
   @discardableResult
   public func adopt(into outbox: Outbox, now: Date = .now) async -> Int {
     let manager = FileManager.default
-    guard let names = try? manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else { return 0 }
+    guard let manifests = try? manifests() else { return 0 }
     var adopted = 0
-    for name in names.sorted() where name.hasSuffix(".json") || name.hasSuffix(SetAside.suffix) {
-      let file = folder.appending(path: name)
+    for manifest in manifests {
+      let name = manifest.lastPathComponent
+      var file = manifest
       if name.hasSuffix(".sending.json") {
         guard Self.changed(file, or: now) < now.addingTimeInterval(-Self.abandoned) else { continue }
+        // Take the extension's queue before staging files. If it wakes while
+        // the handoff is retried, its claimable Outbox can no longer save.
+        file = ready(manifest)
+        do { try manager.moveItem(at: manifest, to: file) } catch { continue }
       }
       guard let data = try? Data(contentsOf: file), let items = try? JSONDecoder().decode([OutboxItem].self, from: data) else {
         // Never removed: set aside, with its files, for a build that reads it.
@@ -106,17 +114,13 @@ public struct ShareInbox: Sendable {
       }
       var kept = true
       for item in items {
-        // Taken in before: its extension, suspended mid-send, closed it
-        // again on waking. It went, or waits, under the app's own copy.
-        guard !(await outbox.knows(item.id)) else { continue }
-        let moved = move(item.files, to: outbox)
-        do { try await outbox.adopt(item) } catch {
-          // The phone is full: the share stays here for the next try.
-          move(moved, back: outbox)
+        do {
+          if try await outbox.adopt(item, filesFrom: files) { adopted += 1 }
+        } catch {
+          // Leave the manifest and its source files together for the next try.
           kept = false
           break
         }
-        adopted += 1
       }
       if kept { try? manager.removeItem(at: file) }
     }
@@ -124,25 +128,12 @@ public struct ShareInbox: Sendable {
     return adopted
   }
 
-  /// Moves a share's files beside the app's queue; answers those moved.
-  private func move(_ queued: [QueuedFile], to outbox: Outbox) -> [QueuedFile] {
-    let manager = FileManager.default
-    guard let folder = outbox.filesFolder else { return [] }
-    try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
-    var moved: [QueuedFile] = []
-    for file in queued {
-      let from = files.appending(path: file.fileName)
-      guard let to = outbox.url(for: file), !manager.fileExists(atPath: to.path(percentEncoded: false)) else { continue }
-      if (try? manager.moveItem(at: from, to: to)) != nil { moved.append(file) }
-    }
-    return moved
-  }
-
-  private func move(_ moved: [QueuedFile], back outbox: Outbox) {
-    for file in moved {
-      guard let from = outbox.url(for: file) else { continue }
-      try? FileManager.default.moveItem(at: from, to: files.appending(path: file.fileName))
-    }
+  func manifests() throws -> [URL] {
+    let names: [String]
+    do { names = try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) }
+    catch CocoaError.fileReadNoSuchFile { return [] }
+    return names.filter { $0.hasSuffix(".json") || $0.hasSuffix(SetAside.suffix) }
+      .sorted().map { folder.appending(path: $0) }
   }
 
   /// Removes shared files no share or open draft holds, once they're old
@@ -153,7 +144,8 @@ public struct ShareInbox: Sendable {
     guard let names = try? manager.contentsOfDirectory(atPath: files.path(percentEncoded: false)) else { return }
     var held = Set<String>()
     var aside: [URL] = []
-    for name in (try? manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? [] {
+    guard let manifests = try? manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else { return }
+    for name in manifests {
       let file = folder.appending(path: name)
       if name.hasSuffix(".draft"), Self.changed(file, or: now) < now.addingTimeInterval(-Self.draftLife) {
         try? manager.removeItem(at: file)
@@ -163,12 +155,13 @@ public struct ShareInbox: Sendable {
         aside.append(file)
         continue
       }
-      guard let data = try? Data(contentsOf: file) else { continue }
+      guard name.hasSuffix(".json") || name.hasSuffix(".draft") else { continue }
+      guard let data = try? Data(contentsOf: file) else { return }
       if name.hasSuffix(".json"), let items = try? JSONDecoder().decode([OutboxItem].self, from: data) {
         held.formUnion(items.flatMap(\.files).map(\.fileName))
       } else if name.hasSuffix(".draft"), let drafted = try? JSONDecoder().decode([QueuedFile].self, from: data) {
         held.formUnion(drafted.map(\.fileName))
-      }
+      } else { return }
     }
     guard let unread = SetAside.contents(of: aside) else { return }
     for name in names where !held.contains(name) {
@@ -180,5 +173,51 @@ public struct ShareInbox: Sendable {
 
   private static func changed(_ file: URL, or now: Date) -> Date {
     (try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.modificationDate]) as? Date ?? now
+  }
+}
+
+private extension Outbox {
+  /// Copy and enqueue in one actor turn, so a flush or sweep can't take the files
+  /// between those steps. After a crash the source manifest can be retried.
+  func adopt(_ item: OutboxItem, filesFrom source: URL) throws -> Bool {
+    guard !knows(item.id) else { return false }
+    let manager = FileManager.default
+    var copied: [QueuedFile] = []
+    do {
+      for file in item.files {
+        guard let folder = filesFolder, let to = url(for: file) else { throw OutboxNotKept() }
+        let from = source.appending(path: file.fileName)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        // A previous handoff may already have installed this UUID's complete file.
+        let existing = try? to.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        if existing?.isRegularFile == true, existing?.fileSize == file.size { continue }
+        // Never replace a directory or another kind of object. A truncated
+        // ordinary file can be repaired from the share's intact source.
+        if let existing, existing.isRegularFile != true { throw OutboxNotKept() }
+        let staging = folder.appending(path: UUID().uuidString + ".copy")
+        defer { try? manager.removeItem(at: staging) }
+        // Both containers are normally on the same volume. A hard link keeps
+        // both copies alive without needing room for a second large attachment.
+        do { try manager.linkItem(at: from, to: staging) } catch {
+          try manager.copyItem(at: from, to: staging)
+        }
+        let staged = try staging.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard staged.isRegularFile == true, staged.fileSize == file.size else { throw OutboxNotKept() }
+        if existing != nil {
+          _ = try manager.replaceItemAt(to, withItemAt: staging)
+        } else {
+          try manager.moveItem(at: staging, to: to)
+        }
+        copied.append(file)
+      }
+      try adopt(item)
+    } catch {
+      removeFiles(copied)
+      throw error
+    }
+    // The app's queue now owns durable copies. The inbox sweep also cleans up
+    // if the process ends here before the manifest and source files go away.
+    for file in item.files { try? manager.removeItem(at: source.appending(path: file.fileName)) }
+    return true
   }
 }

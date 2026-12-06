@@ -178,6 +178,36 @@ public struct RememberedPlace: Codable, Sendable, Equatable, Identifiable {
   }
 }
 
+/// The body sent by the check-in and remembered-place tag endpoints. Its
+/// equality also decides whether a retry is still the same request.
+public struct CheckInTagUpdate: Encodable, Equatable, Sendable {
+  let tags: [String]
+  let revision: Int?
+  let count: Int?
+
+  public init(_ tags: [Tag], revision: Int? = nil, count: Int? = nil) {
+    self.tags = tags.map(\.name)
+    self.revision = revision
+    self.count = count
+  }
+}
+
+/// The operation and arguments of a check-in save. A retry keeps its key only
+/// while the destination and the values submitted to /v1 are the same.
+public enum CheckInWrite: Equatable, Sendable {
+  case deleteAll
+  case renamePlace(id: String, name: String)
+  case forgetPlace(id: String)
+  case ignorePlace(id: String, ignored: Bool)
+  case deleteAtPlace(id: String, count: Int)
+  case placeTags(id: String, CheckInTagUpdate)
+  case tagAtPlace(id: String, CheckInTagUpdate)
+  case stayTags(id: String, CheckInTagUpdate)
+  case deleteStay(id: String)
+  case nameStay(id: String, revision: Int, name: String?)
+  case remember(id: String, name: String, lat: Double, lon: Double)
+}
+
 public extension APIClient {
   private struct CheckInAnswer: Decodable { var checkIn: CheckIn }
   private struct PlaceAnswer: Decodable { var place: RememberedPlace }
@@ -206,8 +236,7 @@ public extension APIClient {
   /// A stay's whole list of tags, by name, set on every check-in in it; its
   /// name stays as it is (API 1.21.0).
   func tagCheckIn(id: String, tags: [Tag], revision: Int, idempotencyKey: String) async throws(APIError) -> CheckIn {
-    struct Body: Encodable { var tags: [String]; var revision: Int }
-    let answer: CheckInAnswer = try await send("PATCH", "v1/check-ins/\(id)", body: Body(tags: tags.map(\.name), revision: revision),
+    let answer: CheckInAnswer = try await send("PATCH", "v1/check-ins/\(id)", body: CheckInTagUpdate(tags, revision: revision),
                                                idempotencyKey: idempotencyKey)
     return answer.checkIn
   }
@@ -279,8 +308,7 @@ public extension APIClient {
   /// counts them, to offer tagging them too (Jamie's call 6). Needs
   /// `notes:all` (API 1.21.0).
   func setPlaceTags(id: String, tags: [Tag], idempotencyKey: String) async throws(APIError) -> RememberedPlace {
-    struct Body: Encodable { var tags: [String] }
-    let answer: PlaceAnswer = try await send("PATCH", "v1/check-ins/places/\(id)", body: Body(tags: tags.map(\.name)),
+    let answer: PlaceAnswer = try await send("PATCH", "v1/check-ins/places/\(id)", body: CheckInTagUpdate(tags),
                                              idempotencyKey: idempotencyKey)
     return answer.place
   }
@@ -290,9 +318,8 @@ public extension APIClient {
   /// refused, `revision_mismatch` with that count in `APIError.count`: ask
   /// again with the new number. Needs `notes:all` (API 1.21.0).
   func tagCheckIns(atPlace id: String, tags: [Tag], count: Int, idempotencyKey: String) async throws(APIError) -> Int {
-    struct Body: Encodable { var tags: [String]; var count: Int }
     let answer: Tagged = try await send("PATCH", "v1/check-ins/places/\(id)/check-ins",
-                                        body: Body(tags: tags.map(\.name), count: count), idempotencyKey: idempotencyKey)
+                                        body: CheckInTagUpdate(tags, count: count), idempotencyKey: idempotencyKey)
     return answer.tagged
   }
 

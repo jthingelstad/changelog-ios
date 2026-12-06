@@ -303,6 +303,31 @@ private func folder() -> URL {
     #expect(NoteChange(photos, words: "", adding: full, removing: [1]).refusal == nil)
   }
 
+  @Test func aFailedDiscardKeepsTheGroupAndItsFilesAcrossRelaunch() async throws {
+    let dir = folder()
+    let queue = dir.appending(path: "queue.json")
+    let box = Outbox(file: queue)
+    let bytes = Data([1, 2])
+    let photo = QueuedFile(type: "image/jpeg", name: "Photo.jpg", size: bytes.count)
+    try box.keep(bytes, as: photo)
+    let items = try await box.enqueue([.removeFile(date: "2026-10-29", id: "n1", n: 1),
+                                       .attach(NoteAttach(date: "2026-10-29", id: "n1", files: [photo]))])
+    let manager = FileManager.default
+    let path = dir.path(percentEncoded: false)
+    try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
+    defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path) }
+    #expect(await box.discard(items[0].id) == false)
+    #expect(await box.waiting == items)
+    let relaunched = Outbox(file: queue)
+    #expect(await relaunched.waiting == items)
+    let stored = try #require(box.url(for: photo))
+    #expect(try Data(contentsOf: stored) == bytes)
+    try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+    #expect(await relaunched.discard(items[0].id))
+    #expect(await Outbox(file: queue).waiting.isEmpty)
+    #expect(!manager.fileExists(atPath: stored.path(percentEncoded: false)))
+  }
+
   @Test func writesThatGoTogetherAreQueuedAllOrNone() async throws {
     let dir = folder()
     let file = dir.appending(path: "outbox.json")

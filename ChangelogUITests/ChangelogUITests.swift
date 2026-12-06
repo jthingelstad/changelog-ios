@@ -167,7 +167,7 @@ final class ChangelogUITests: XCTestCase {
     XCTAssertEqual(new.first?.files, 1, "the note has its voice memo")
   }
 
-  func testActivityAndTheBuild() throws {
+  @MainActor func testActivityAndTheBuild() throws {
     let app = launch()
     // Log opens with the keyboard up, over the tabs.
     hideKeyboard(app)
@@ -727,7 +727,11 @@ final class ChangelogUITests: XCTestCase {
     if !share.waitForExistence(timeout: 3) {
       let first = photos.images.matching(identifier: "PXGGridLayout-Info").firstMatch
       expect(first, "Photos shows the library", in: photos)
-      first.tap()
+      // Photos exposes the thumbnail image for accessibility, but the grid
+      // cell receives the tap. Tap its visible center on the Photos window.
+      let center = first.frame
+      photos.coordinate(withNormalizedOffset: .zero)
+        .withOffset(CGVector(dx: center.midX - photos.frame.minX, dy: center.midY - photos.frame.minY)).tap()
       expect(share, "a photo opens", in: photos)
     }
     share.tap()
@@ -1104,7 +1108,7 @@ final class ChangelogUITests: XCTestCase {
 
   /// The app signed in to the dev server: its own account, or another
   /// account's token; with a moment to pick, for the Moments test.
-  private func launch(as other: String? = nil, moment: Bool = false, more: [String: String] = [:]) -> XCUIApplication {
+  @MainActor private func launch(as other: String? = nil, moment: Bool = false, more: [String: String] = [:]) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["CHANGELOG_DEV_TOKEN"] = other ?? token
     app.launchEnvironment["CHANGELOG_DEV_URL"] = server
@@ -1128,7 +1132,7 @@ final class ChangelogUITests: XCTestCase {
     add(shot)
   }
 
-  private func hideKeyboard(_ app: XCUIApplication) {
+  @MainActor private func hideKeyboard(_ app: XCUIApplication) {
     for _ in 0..<3 where app.keyboards.count > 0 { app.collectionViews.firstMatch.swipeDown() }
   }
 
@@ -1137,23 +1141,23 @@ final class ChangelogUITests: XCTestCase {
     "\(words) \(UUID().uuidString.prefix(6).lowercased()) #uitest"
   }
 
-  private func type(_ words: String, into app: XCUIApplication) {
+  @MainActor private func type(_ words: String, into app: XCUIApplication) {
     let field = app.textViews["Note"].exists ? app.textViews["Note"] : app.textFields["Note"]
     field.tap()
     field.typeText(words)
   }
 
-  private func attachment(in app: XCUIApplication) -> XCUIElement {
+  @MainActor private func attachment(in app: XCUIApplication) -> XCUIElement {
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Take off'")).firstMatch
   }
 
-  private func expectFiled(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+  @MainActor private func expectFiled(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
     let toast = app.staticTexts["toast"]
     expect(toast, "the note was filed", in: app, timeout: 40, file: file, line: line)
     XCTAssertTrue(toast.label.hasPrefix("Filed in") || toast.label.hasPrefix("Unlocked"), toast.label, file: file, line: line)
   }
 
-  private func expect(_ element: XCUIElement, _ what: String, in app: XCUIApplication, timeout: TimeInterval = 15,
+  @MainActor private func expect(_ element: XCUIElement, _ what: String, in app: XCUIApplication, timeout: TimeInterval = 15,
                       file: StaticString = #filePath, line: UInt = #line) {
     guard !element.waitForExistence(timeout: timeout) else { return }
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

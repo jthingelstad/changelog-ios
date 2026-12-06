@@ -34,7 +34,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     }
     let answer = Self.lock.withLock { () -> Answer? in
       Self.seen[host, default: []].append(copy)
-      return Self.answers[host]
+      return Self.answers[host + (request.url?.path ?? "")] ?? Self.answers[host]
     }
     guard let answer else {
       client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))

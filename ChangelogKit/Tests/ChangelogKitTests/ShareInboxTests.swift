@@ -33,6 +33,68 @@ import Testing
     #expect(await app.waiting.count == 1)
   }
 
+  @Test func aPartialFileTransferKeepsTheShareUntilEveryFileCanBeSaved() async throws {
+    let (inbox, app) = place()
+    let manager = FileManager.default
+    let share = inbox.open()
+    let bytes = Data([1, 2, 3])
+    let first = QueuedFile(type: "image/jpeg", name: "One.jpg", size: bytes.count)
+    let second = QueuedFile(type: "image/jpeg", name: "Two.jpg", size: bytes.count)
+    for file in [first, second] { try share.outbox.keep(bytes, as: file) }
+    let post = NotePost(text: "", writtenAt: Timestamp.string(.now), files: [first, second])
+    let item = try await share.outbox.enqueue(.post(post))
+    inbox.close(share.file, sent: false)
+    // A directory at the second destination makes that file installation fail.
+    let blocked = try #require(app.url(for: second))
+    try manager.createDirectory(at: blocked, withIntermediateDirectories: true)
+    let later = Date.now.addingTimeInterval(ShareInbox.abandoned + 60)
+    #expect(await inbox.adopt(into: app, now: later) == 0)
+    #expect(await app.waiting.isEmpty)
+    #expect(shares(inbox).contains { $0.hasSuffix(".json") })
+    await app.sweep()
+    for file in [first, second] {
+      #expect(try Data(contentsOf: inbox.files.appending(path: file.fileName)) == bytes)
+    }
+    // Sweep may already have removed the obstruction.
+    if manager.fileExists(atPath: blocked.path(percentEncoded: false)) { try manager.removeItem(at: blocked) }
+    #expect(await inbox.adopt(into: app, now: later) == 1)
+    #expect(await app.waiting == [item])
+    for file in [first, second] {
+      #expect(try Data(contentsOf: #require(app.url(for: file))) == bytes)
+    }
+    #expect(await inbox.adopt(into: app) == 0)
+  }
+
+  @Test func aFailedQueueSaveKeepsTheShareAndItsFile() async throws {
+    let (inbox, app) = place()
+    let (item, file) = try await leftOver(inbox)
+    let queue = try #require(app.filesFolder).deletingLastPathComponent().appending(path: "outbox.json")
+    try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: true)
+    #expect(await inbox.adopt(into: app, now: .now.addingTimeInterval(ShareInbox.abandoned + 60)) == 0)
+    #expect(await app.waiting.isEmpty)
+    #expect(try Data(contentsOf: inbox.files.appending(path: file.fileName)).count == file.size)
+    try FileManager.default.removeItem(at: queue)
+    #expect(await inbox.adopt(into: app) == 1)
+    #expect(await app.waiting == [item])
+  }
+
+  @Test func aSweepKeepsTheOnlyCopyMovedByAnEarlierBuild() async throws {
+    let (inbox, app) = place()
+    let (item, file) = try await leftOver(inbox)
+    let manager = FileManager.default
+    let destination = try #require(app.url(for: file))
+    try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try manager.moveItem(at: inbox.files.appending(path: file.fileName), to: destination)
+    let queue = destination.deletingLastPathComponent().deletingLastPathComponent().appending(path: "outbox.json")
+    try manager.createDirectory(at: queue, withIntermediateDirectories: true)
+    #expect(await inbox.adopt(into: app) == 0)
+    await app.sweep(shares: inbox)
+    #expect(try Data(contentsOf: destination).count == file.size)
+    try manager.removeItem(at: queue)
+    #expect(await inbox.adopt(into: app) == 1)
+    #expect(await app.waiting == [item])
+  }
+
   @Test func aShareTheExtensionIsStillSendingWaits() async throws {
     let (inbox, app) = place()
     let share = inbox.open()

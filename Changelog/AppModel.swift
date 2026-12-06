@@ -15,7 +15,11 @@ final class AppModel {
 
   private(set) var phase: Phase = .starting
   private(set) var me: Me?
-  private(set) var tags: Tags?
+  private let sessionRefresh = SessionRefresh(soon: WidgetSnapshot.load()?.upcoming)
+  private(set) var tags: Tags? {
+    get { sessionRefresh.tags }
+    set { sessionRefresh.tags = newValue }
+  }
   private(set) var today: [ActivityItem] = []
   /// The words of today's notes this token wrote, by note id, read back on
   /// each refresh (`TodayWords`). In memory only.
@@ -166,6 +170,7 @@ final class AppModel {
   /// Group, so a shared note goes where the app's do, tagged as they are.
   var server: URL {
     didSet {
+      if server != oldValue { sessionRefresh.reset() }
       defaults.set(server.absoluteString, forKey: "server")
       AppGroup.defaults?.set(server.absoluteString, forKey: "server")
     }
@@ -243,7 +248,7 @@ final class AppModel {
     await restoreDraft()
     await adoptShares()
     // Files nothing holds, left by a run that ended; the queue's own stay.
-    await outbox.sweep(keeping: Set(draftFiles.map(\.id)))
+    await outbox.sweep(keeping: Set(draftFiles.map(\.id)), shares: .shared)
     #if DEBUG
     // `simctl launch` with SIMCTL_CHILD_CHANGELOG_DEV_TOKEN (or a UI test)
     // signs a debug build in to the dev server's fictional account
@@ -358,6 +363,7 @@ final class AppModel {
     case .success(let fresh):
       // In use before the old one ends, so a send under way sees a token
       // this phone no longer holds and leaves its note for the new one.
+      sessionRefresh.reset(keepingAccountData: account != nil && fresh.account == account)
       token = candidate
       todayWords = [:]
       await took(fresh, from: api(candidate))
@@ -379,6 +385,7 @@ final class AppModel {
         return "This token can't add notes. Make one with “Add notes” ticked."
       }
       try tokens.write(candidate)
+      sessionRefresh.reset()
       token = candidate
       await took(me, from: probe)
       phase = .signedIn
@@ -414,7 +421,7 @@ final class AppModel {
     // App Group too, for a share made while signed out.
     account = nil
     if unstamped != nil { endStamping() }
-    tags = nil
+    sessionRefresh.reset()
     today = []
     todayWords = [:]
     todayNotes = []
@@ -436,7 +443,6 @@ final class AppModel {
     activityNotices = []
     defaults.removeObject(forKey: "activity.notices")
     defaults.removeObject(forKey: Self.activityCursor)
-    soon = nil
     WidgetSnapshot.clear()
     WidgetCenter.shared.reloadAllTimelines()
     PhoneReminders.clearShown()
@@ -449,18 +455,15 @@ final class AppModel {
   func refresh() async {
     guard let client else { return }
     do {
-      async let me = client.me()
-      async let tags = client.tags()
-      let fresh = try await me
-      await took(fresh, from: client)
-      self.tags = try? await tags
+      guard try await sessionRefresh.refresh(using: client, includingTags: true, took: { fresh in
+        await took(fresh, from: client)
+      }), holds(client) else { return }
       problem = nil
-      await readSoon()
       updateWidgets()
       await loadToday()
       await send()
       await updateReminders()
-    } catch let error as APIError {
+    } catch {
       handle(error, from: client)
       // Unreachable: a refresh later sends what waits, should the
       // connection not come back while the app is open.
@@ -468,7 +471,7 @@ final class AppModel {
       // A day's reads used up by reading doesn't hold up the notes: writes
       // have limits of their own.
       if holds(client), error.status == 429 { await send() }
-    } catch {}
+    }
   }
 
   private func loadToday() async {
@@ -644,9 +647,9 @@ final class AppModel {
     beginAccounts()
     guard let client else { return }
     do {
-      let fresh = try await client.me()
-      await took(fresh, from: client)
-      await readSoon()
+      guard try await sessionRefresh.refresh(using: client, includingTags: false, took: { fresh in
+        await took(fresh, from: client)
+      }), holds(client) else { return }
       updateWidgets()
     } catch {
       // A revoked or expired token signs out here as it would on screen.
@@ -717,9 +720,9 @@ final class AppModel {
 
   func upcoming() async throws(APIError) -> UpcomingList {
     guard let client else { throw .notSignedIn }
-    do {
-      let list = try await client.upcoming()
-      soon = WidgetSnapshot.soonest(list.entries)
+    do throws(APIError) {
+      let list = try await sessionRefresh.upcoming(client.upcoming)
+      guard holds(client) else { throw APIError.notSignedIn }
       updateWidgets()
       return list
     } catch {
@@ -757,24 +760,11 @@ final class AppModel {
 
   // MARK: Widgets
 
-  /// The next Upcoming dates the widgets show: kept from the last read, so
-  /// a read that fails leaves them be. Nil for a token that can't read
-  /// Upcoming.
-  @ObservationIgnored private var soon: [WidgetSnapshot.Soon]? = WidgetSnapshot.load()?.upcoming
-
-  private func readSoon() async {
-    guard let client, me?.token.scopes.contains("upcoming") == true else {
-      soon = nil
-      return
-    }
-    if let list = try? await client.upcoming() { soon = WidgetSnapshot.soonest(list.entries) }
-  }
-
   /// Writes what the widgets show to the App Group, and has them drawn
   /// again when it changed. Never a note's words.
   private func updateWidgets() {
     guard let me else { return }
-    let snapshot = WidgetSnapshot(me: me, soon: soon)
+    let snapshot = WidgetSnapshot(me: me, soon: sessionRefresh.soon)
     guard snapshot != WidgetSnapshot.load() else { return }
     snapshot.save()
     WidgetCenter.shared.reloadAllTimelines()
@@ -972,7 +962,7 @@ final class AppModel {
   }
 
   /// Whether `client` holds the token this phone is signed in with.
-  private func holds(_ client: APIClient) -> Bool { client.token == token }
+  private func holds(_ client: APIClient) -> Bool { client.token == token && client.baseURL == server }
 
   // MARK: Whose notes
 
@@ -1002,7 +992,7 @@ final class AppModel {
     me = fresh
     account = fresh.account
     defaults.set(fresh.account, forKey: Self.accountKey)
-    AppGroup.defaults?.set(fresh.account, forKey: AppGroup.accountKey)
+    QuickNote.rememberAccount(fresh, for: client)
     guard let unstamped else { return }
     // Another token signed in since: nothing says whose those notes were.
     guard client.token == unstamped else { return endStamping() }
@@ -1022,13 +1012,13 @@ final class AppModel {
   }
 
   /// Whose writes go now: this account's, once it is known. A server from
-  /// before API 1.4.0 names no account, so everything goes, as then. Before
+  /// before API 1.4.0 names no account, so its unstamped notes go. Before
   /// a token whose account this phone never kept (an earlier build's) has
   /// read `/v1/me`, nothing goes.
   private var recipient: OutboxRecipient? {
     guard token != nil else { return nil }
     if let account { return .account(account) }
-    return me == nil ? nil : .anyone
+    return me?.outboxRecipient
   }
 
   /// Written while signed in to another account, or before signing in to
@@ -1061,7 +1051,7 @@ final class AppModel {
   }
 
   func discard(_ item: OutboxItem) async {
-    await outbox.discard(item.id)
+    if !(await outbox.discard(item.id)) { problem = "This phone couldn’t save the change. The item is still waiting." }
     waiting = await outbox.waiting
   }
 
@@ -1575,10 +1565,11 @@ final class AppModel {
   /// Shows the new pins at once; they go by name, and Release Notes' answer
   /// replaces them.
   func setPinned(_ pinned: [Tag]) async {
+    guard let client else { return }
     let before = tags
     tags?.pinned = pinned.map(\.key)
     tags?.pinnedNames = pinned.map(\.name)
-    if !(await queue(.pins(pinned.map(\.name)))) { tags = before }
+    if !(await queue(.pins(pinned.map(\.name)))), holds(client) { tags = before }
   }
 
   /// Every tag, by its latest name, with how many notes, Upcoming dates and
@@ -1834,7 +1825,7 @@ final class AppModel {
   /// longer holds (signed out, or in again, while it was out) says nothing
   /// of this session, and never signs it out.
   private func handle(_ error: APIError, from used: APIClient? = nil) {
-    if let used, used.token != token { return }
+    if let used, !holds(used) { return }
     if error.signedOut {
       forget()
       problem = Self.signedOutReason(error)

@@ -6,9 +6,9 @@ import Testing
 /// a destination found by a dry run that saves nothing, then an add, a
 /// change, a stale change refused, a resend that makes no second date, and a
 /// delete. Skips without `CHANGELOG_DEV_TOKEN`.
-@Suite(.enabled(if: DevServer.enabled), .serialized)
+@Suite(.enabled(if: DevServer.enabled, "Requires a local dev server and CHANGELOG_DEV_TOKEN."), .serialized)
 struct UpcomingDevServerTests {
-  @Test func dryRunAddChangeAndDelete() async throws {
+  @Test(DevServer.upcoming) func dryRunAddChangeAndDelete() async throws {
     let client = DevServer.client()
     let before = try await client.upcoming()
     let today = before.today
@@ -77,7 +77,7 @@ struct UpcomingDevServerTests {
 
 /// Activity notices from the dev server's real rows: a note this token adds
 /// after the cursor reads as the phone's own, so nothing is shown.
-@Suite(.enabled(if: DevServer.enabled), .serialized)
+@Suite(.enabled(if: DevServer.enabled, "Requires a local dev server and CHANGELOG_DEV_TOKEN."), .serialized)
 struct ActivityNoticesDevServerTests {
   @Test func thisTokensNoteAfterTheCursorNeverNotifies() async throws {
     let client = DevServer.client()
