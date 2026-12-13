@@ -489,8 +489,22 @@ public actor Outbox {
   /// Takes in a write queued elsewhere (a share from the share extension)
   /// under its own key, so should both send it, it is still one note. One
   /// already here, or taken in before, is left as it is.
-  public func adopt(_ item: OutboxItem) throws(OutboxNotKept) {
+  public func adopt(_ item: OutboxItem, from folder: URL? = nil) throws(OutboxNotKept) {
     guard !knows(item.id) else { return }
+    // Keep the inbox copy until files and queue are durable. A sweep
+    // cannot run between copying a file and claiming it in this actor.
+    if let folder {
+      for file in item.files {
+        let source = folder.appending(path: file.fileName)
+        guard let target = url(for: file) else { throw OutboxNotKept() }
+        if FileManager.default.fileExists(atPath: target.path(percentEncoded: false)) { continue }
+        do {
+          try keep(Data(contentsOf: source, options: .mappedIfSafe), as: file)
+        } catch {
+          throw OutboxNotKept()
+        }
+      }
+    }
     var item = item
     item.shareID = item.id
     items.append(item)
