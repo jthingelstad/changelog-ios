@@ -420,6 +420,8 @@ final class AppModel {
   static let notEnded = "Changelog signed out, but Release Notes couldn't be reached to end its token. End it on the web, under Settings, API tokens."
 
   private func forget() {
+    AccountBinding.invalidate(in: AppGroup.defaults)
+    AccountBinding.invalidate(in: defaults)
     tokens.clear()
     token = nil
     me = nil
@@ -962,6 +964,7 @@ final class AppModel {
       toast = "Filed."
       if let fresh = try? await client.me(), holds(client) {
         await took(fresh, from: client)
+        guard holds(client) else { return }
         updateWidgets()
       }
     }
@@ -984,6 +987,7 @@ final class AppModel {
     if report.sent.contains(where: { $0.item.text != nil || $0.item.changesFiles || $0.result == .deleted || ($0.item.isCheckIn && onScreen) }) {
       changes += 1
       await loadToday()
+      guard holds(client) else { return }
     }
     // Asked for by a tap, so it says so; a visit iOS reported never does. At a
     // place the owner ignores nothing was kept, and it says that instead.
@@ -1013,7 +1017,7 @@ final class AppModel {
   private func beginAccounts() {
     guard !accountsBegun else { return }
     accountsBegun = true
-    account = token.flatMap { AccountBinding.verified(for: $0, in: defaults) }
+    account = token.flatMap { AccountBinding.draftAccount(for: $0, in: defaults) }
     guard !defaults.bool(forKey: Self.stampedKey) else { return }
     if let token { unstamped = token } else { defaults.set(true, forKey: Self.stampedKey) }
   }
@@ -1052,7 +1056,7 @@ final class AppModel {
   /// a token whose account this phone never kept (an earlier build's) has
   /// read `/v1/me`, nothing goes.
   private var recipient: OutboxRecipient? {
-    guard token != nil else { return nil }
+    guard let token, me != nil || AccountBinding.verified(for: token, in: defaults) != nil else { return nil }
     if let account { return .account(account) }
     return me == nil ? nil : .anyone
   }
@@ -1446,14 +1450,16 @@ final class AppModel {
   func reading<T>(_ read: (APIClient) async throws(APIError) -> T) async throws(APIError) -> T {
     guard let client else { throw .notSignedIn }
     let started = readSession
-    do throws(APIError) {
-      let answer = try await read(client)
-      guard started == readSession, holds(client), !Task.isCancelled else { throw APIError.notSignedIn }
-      return answer
-    } catch {
+    let answer: T
+    do { answer = try await read(client) } catch {
+      try readSession.check(started)
       if error.signedOut { handle(error, from: client) }
       throw error
     }
+    // Cancellation and a lock are local events. Only an actual response
+    // from this session can end the sign-in.
+    try readSession.check(started)
+    return answer
   }
 
   /// Whether a note can be changed from this phone: any note with `notes:all`,

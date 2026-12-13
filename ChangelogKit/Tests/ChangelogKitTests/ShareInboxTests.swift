@@ -33,6 +33,21 @@ import Testing
     #expect(await app.waiting.count == 1)
   }
 
+  @Test func theInboxKeepsItsCopyUntilTheAppHasTheFile() async throws {
+    let (inbox, app) = place()
+    let (item, file) = try await leftOver(inbox)
+    let blocked = inbox.folder.appending(path: "blocked")
+    try Data().write(to: blocked)
+    let noRoom = Outbox(file: inbox.folder.appending(path: "queue"), files: blocked)
+    #expect(await inbox.adopt(into: noRoom) == 0)
+    #expect(await noRoom.waiting.isEmpty)
+    let source = inbox.files.appending(path: file.fileName)
+    #expect(try Data(contentsOf: source).count == 9)
+    #expect(await inbox.adopt(into: app) == 1)
+    #expect(await app.waiting.first?.id == item.id)
+    #expect(!FileManager.default.fileExists(atPath: source.path))
+  }
+
   @Test func aShareTheExtensionIsStillSendingWaits() async throws {
     let (inbox, app) = place()
     let share = inbox.open()

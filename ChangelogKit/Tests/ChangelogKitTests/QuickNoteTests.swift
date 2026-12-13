@@ -23,6 +23,9 @@ import Testing
     let suite = UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("acct_a", forKey: AppGroup.accountKey)
+    #expect(AccountBinding.draftAccount(for: "original", in: defaults) == "acct_a")
+    #expect(AccountBinding.verified(for: "original", in: defaults) == nil)
     AccountBinding.save("acct_a", for: "original", in: defaults)
     #expect(AccountBinding.verified(for: "original", in: defaults) == "acct_a")
     #expect(AccountBinding.verified(for: "replacement", in: defaults) == nil)
@@ -42,6 +45,14 @@ import Testing
     #expect(session != started)
     #expect(session.id == started.id)
     #expect(ReadSession().id != session.id)
+    for (current, cancelled) in [(session, false), (started, true), (ReadSession(), false)] {
+      do {
+        try current.check(started, cancelled: cancelled)
+        Issue.record("stale read was accepted")
+      } catch {
+        #expect(!error.signedOut && error.code == "cancelled")
+      }
+    }
   }
 
   @Test func sentInTimeLeavesNothingForTheApp() async throws {

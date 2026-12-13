@@ -15,6 +15,17 @@ public enum AccountBinding {
     defaults?.set(account, forKey: AppGroup.accountKey)
   }
 
+  /// Older builds kept only the account. It can label an offline draft
+  /// during upgrade but cannot authorize delivery before the next /me.
+  public static func draftAccount(for token: String, in defaults: UserDefaults?) -> String? {
+    guard defaults?.object(forKey: key) != nil else { return defaults?.string(forKey: AppGroup.accountKey) }
+    return verified(for: token, in: defaults)
+  }
+
+  public static func invalidate(in defaults: UserDefaults?) {
+    defaults?.set(Data(), forKey: key)
+  }
+
   public static func verified(for token: String, in defaults: UserDefaults?) -> String? {
     guard let account = defaults?.string(forKey: AppGroup.accountKey),
           defaults?.data(forKey: key) == proof(token, account) else { return nil }
@@ -29,4 +40,10 @@ public struct ReadSession: Equatable, Sendable {
   private var access = UUID()
   public init() {}
   public mutating func lock() { access = UUID() }
+
+  public func check(_ started: ReadSession, cancelled: Bool = Task.isCancelled) throws(APIError) {
+    guard self == started, !cancelled else {
+      throw APIError(status: 0, code: "cancelled", message: URLError(.cancelled).localizedDescription)
+    }
+  }
 }

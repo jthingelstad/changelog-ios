@@ -109,40 +109,18 @@ public struct ShareInbox: Sendable {
         // Taken in before: its extension, suspended mid-send, closed it
         // again on waking. It went, or waits, under the app's own copy.
         guard !(await outbox.knows(item.id)) else { continue }
-        let moved = move(item.files, to: outbox)
-        do { try await outbox.adopt(item) } catch {
+        do { try await outbox.adopt(item, from: files) } catch {
           // The phone is full: the share stays here for the next try.
-          move(moved, back: outbox)
           kept = false
           break
         }
+        for attachment in item.files { try? manager.removeItem(at: files.appending(path: attachment.fileName)) }
         adopted += 1
       }
       if kept { try? manager.removeItem(at: file) }
     }
     sweep(now: now)
     return adopted
-  }
-
-  /// Moves a share's files beside the app's queue; answers those moved.
-  private func move(_ queued: [QueuedFile], to outbox: Outbox) -> [QueuedFile] {
-    let manager = FileManager.default
-    guard let folder = outbox.filesFolder else { return [] }
-    try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
-    var moved: [QueuedFile] = []
-    for file in queued {
-      let from = files.appending(path: file.fileName)
-      guard let to = outbox.url(for: file), !manager.fileExists(atPath: to.path(percentEncoded: false)) else { continue }
-      if (try? manager.moveItem(at: from, to: to)) != nil { moved.append(file) }
-    }
-    return moved
-  }
-
-  private func move(_ moved: [QueuedFile], back outbox: Outbox) {
-    for file in moved {
-      guard let from = outbox.url(for: file) else { continue }
-      try? FileManager.default.moveItem(at: from, to: files.appending(path: file.fileName))
-    }
   }
 
   /// Removes shared files no share or open draft holds, once they're old
