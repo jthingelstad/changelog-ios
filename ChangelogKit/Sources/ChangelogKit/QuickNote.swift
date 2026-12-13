@@ -21,15 +21,21 @@ public enum QuickNote {
 
   /// Sends `share`'s queue, giving up after `deadline`, and hands what is
   /// left to the app.
-  public static func send(_ share: (outbox: Outbox, file: URL), from inbox: ShareInbox, with client: APIClient?,
+  public struct Delivery: Sendable {
+    let client: APIClient
+    let account: String
+  }
+
+  public static func send(_ share: (outbox: Outbox, file: URL), from inbox: ShareInbox, with delivery: Delivery?,
                           within deadline: Duration) async -> Outcome {
-    guard let client else {
+    guard let delivery else {
       inbox.close(share.file, sent: false)
       return .noToken
     }
+    let client = delivery.client
     let outbox = share.outbox
     let sending = Task {
-      await outbox.flush(prepare: { item, folder throws(APIError) in try await client.prepare(item, files: folder) }) {
+      await outbox.flush(for: .account(delivery.account), prepare: { item, folder throws(APIError) in try await client.prepare(item, files: folder) }) {
         item throws(APIError) in try await client.perform(item)
       }
     }
@@ -77,14 +83,15 @@ public enum QuickNote {
 
   /// A client with the token and server the app left in the App Group, or
   /// nil when no one is signed in.
-  public static func client(userAgent: String) -> APIClient? {
-    guard let token = KeychainTokenStore(accessGroup: AppGroup.id).read() else { return nil }
+  public static func client(userAgent: String) -> Delivery? {
+    guard let token = KeychainTokenStore(accessGroup: AppGroup.id).read(),
+          let account = AccountBinding.verified(for: token, in: AppGroup.defaults) else { return nil }
     #if DEBUG
     let server = AppGroup.defaults?.string(forKey: "server").flatMap(URL.init(string:)) ?? APIClient.production
     #else
     // A release build sends to Release Notes alone, as the app does.
     let server = APIClient.production
     #endif
-    return APIClient(baseURL: server, token: token, userAgent: userAgent)
+    return Delivery(client: APIClient(baseURL: server, token: token, userAgent: userAgent), account: account)
   }
 }

@@ -280,6 +280,7 @@ struct NoteThumb: View {
     .task(id: file.n) {
       // A photo too small to have a small copy shows itself.
       let data = await model.fileData(file, of: note, thumb: file.thumb != nil)
+      guard !Task.isCancelled, model.readingOpen || note.mine == true else { return }
       image = data.flatMap(UIImage.init(data:))
       failed = image == nil
     }

@@ -47,7 +47,13 @@ public final class KeychainTokenStore: TokenStore {
   /// Reads it from any group this app may read: the shared one, or the
   /// app's own, where 0.1 kept it.
   public func read() -> String? {
+    if let accessGroup, let token = read(in: accessGroup) { return token }
+    return read(in: nil)
+  }
+
+  private func read(in group: String?) -> String? {
     var q = query
+    if let group { q[kSecAttrAccessGroup as String] = group }
     q[kSecReturnData as String] = true
     q[kSecMatchLimit as String] = kSecMatchLimitOne
     var item: CFTypeRef?
@@ -56,7 +62,6 @@ public final class KeychainTokenStore: TokenStore {
   }
 
   public func write(_ token: String) throws {
-    clear()
     if let accessGroup {
       let status = add(token, group: accessGroup)
       if status == errSecSuccess { return }
@@ -89,8 +94,11 @@ public final class KeychainTokenStore: TokenStore {
 
   private func add(_ token: String, group: String?) -> OSStatus {
     var q = query
-    q[kSecValueData as String] = Data(token.utf8)
     if let group { q[kSecAttrAccessGroup as String] = group }
+    let attributes = [kSecValueData as String: Data(token.utf8)]
+    let updated = SecItemUpdate(q as CFDictionary, attributes as CFDictionary)
+    guard updated == errSecItemNotFound else { return updated }
+    q[kSecValueData as String] = Data(token.utf8)
     // Readable by background refresh after the first unlock, never synced
     // to other devices or restored onto a new phone.
     q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

@@ -41,6 +41,7 @@ public struct APIClient: Sendable {
   public static let devServer = URL(string: "http://localhost:8790")!
 
   public var baseURL: URL
+  public var signInID: UUID?
   public var token: String
   public var userAgent: String
   public var session: URLSession
@@ -59,7 +60,7 @@ public struct APIClient: Sendable {
   }
 
   public func createNote(_ note: NoteRequest, idempotencyKey: String) async throws(APIError) -> NoteReceipt {
-    try await send("POST", "v1/notes", body: note, idempotencyKey: idempotencyKey, expect: 201)
+    try await send("POST", "v1/notes", query: [URLQueryItem(name: "durable", value: "true")], body: note, idempotencyKey: idempotencyKey, expect: 201)
   }
 
   public func note(date: String, id: String, urls: Bool = false) async throws(APIError) -> NoteDetail {

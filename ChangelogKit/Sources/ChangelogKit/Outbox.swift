@@ -239,6 +239,8 @@ public struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
   /// rest until it is fixed, across relaunches, and discarding it discards
   /// them too, since the owner asked for them as one change (Codex on #51).
   public var group: UUID? = nil
+  /// Retained across retries until the adoption ledger is durable.
+  var shareID: UUID? = nil
 
   public var idempotencyKey: String { id.uuidString.lowercased() }
 
@@ -337,7 +339,7 @@ public enum OutboxRecipient: Sendable, Equatable {
   /// Items written under any other, or under none known, are held
   /// (`OutboxItem.isHeld`).
   case account(String)
-  /// Every item: a share's own queue, sent as it is written, or a server
+  /// Every item: a server
   /// from before API 1.4.0, which names no account.
   case anyone
 }
@@ -489,18 +491,28 @@ public actor Outbox {
   /// already here, or taken in before, is left as it is.
   public func adopt(_ item: OutboxItem) throws(OutboxNotKept) {
     guard !knows(item.id) else { return }
+    var item = item
+    item.shareID = item.id
     items.append(item)
     do { try save() } catch {
       items.removeAll { $0.id == item.id }
       throw error
     }
-    adopted = adopted.filter { $0.value > .now.addingTimeInterval(-30 * 86400) }
-    adopted[item.id.uuidString] = .now
-    // Unsaved, it is still queued; only a share closed again after it went
-    // could come back.
-    if let to = Self.adoptedFile(file), let data = try? JSONEncoder().encode(adopted) {
-      try? data.write(to: to, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+
+  /// Record adoption before dropping the last queued copy. A failed
+  /// ledger write leaves that copy available on the next launch.
+  private func remember(_ removed: [OutboxItem]) throws(OutboxNotKept) {
+    let ids = removed.compactMap(\.shareID)
+    guard !ids.isEmpty else { return }
+    var next = adopted.filter { $0.value > .now.addingTimeInterval(-30 * 86400) }
+    for id in ids { next[id.uuidString] = .now }
+    if let to = Self.adoptedFile(file) {
+      do {
+        try JSONEncoder().encode(next).write(to: to, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      } catch { throw OutboxNotKept() }
     }
+    adopted = next
   }
 
   /// Whether `id` waits here or was taken in before.
@@ -510,15 +522,26 @@ public actor Outbox {
 
   /// Discarding a write the owner gave up on, and what goes after it in
   /// the same change (`OutboxItem.group`), which never goes without it.
-  /// Should the file not take the change, they come back after a relaunch
-  /// to be discarded again.
-  public func discard(_ id: UUID) {
-    guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+  @discardableResult
+  public func discard(_ id: UUID) -> Bool {
+    guard let i = items.firstIndex(where: { $0.id == id }) else { return true }
     let ids = Set([id] + (items[i].group.map { group in items[(i + 1)...].filter { $0.group == group }.map(\.id) } ?? []))
-    let gone = items.filter { ids.contains($0.id) }.flatMap(\.files)
+    return remove(ids)
+  }
+
+  private func remove(_ ids: Set<UUID>) -> Bool {
+    let before = items
+    let gone = items.filter { ids.contains($0.id) }
     items.removeAll { ids.contains($0.id) }
-    try? save()
-    removeFiles(gone)
+    do {
+      try remember(gone)
+      try save()
+    } catch {
+      items = before
+      return false
+    }
+    removeFiles(gone.flatMap(\.files))
+    return true
   }
 
   /// Whether the item at `i` waits for one before it in the same change,
@@ -704,12 +727,12 @@ public actor Outbox {
           item.operation = ready.operation
         }
         asked = true
-        sent(item, try await send(item), in: &report)
+        guard sent(item, try await send(item), in: &report) else { break sending }
       } catch {
         // Done, in an answer this build can't read: sent, never refused, or
         // a Fix would file it twice.
         if asked, error.done {
-          sent(item, .done, in: &report)
+          guard sent(item, .done, in: &report) else { break sending }
           continue
         }
         // Uploads a note found gone (unused for a day, say) are made again
@@ -739,12 +762,17 @@ public actor Outbox {
           break sending
         }
         if let i = items.firstIndex(where: { $0.id == item.id }) {
+          let before = items[i]
           items[i].attempts += 1
           items[i].refusal = error.message
           items[i].held = nil
+          do { try save() } catch {
+            items[i] = before
+            report.stopped = APIError(status: 507, code: "not_kept", message: Self.notKept)
+            break sending
+          }
           report.refused.append(items[i])
         }
-        try? save()
       }
     }
     // Each note still waiting says why: the one the run stopped at and those
@@ -764,13 +792,13 @@ public actor Outbox {
     return report
   }
 
-  private func sent(_ item: OutboxItem, _ result: OutboxResult, in report: inout FlushReport) {
-    items.removeAll { $0.id == item.id }
+  private func sent(_ item: OutboxItem, _ result: OutboxResult, in report: inout FlushReport) -> Bool {
+    guard remove([item.id]) else {
+      report.stopped = APIError(status: 507, code: "not_kept", message: Self.notKept)
+      return false
+    }
     report.sent.append(SentItem(item: item, result: result))
-    // Should the file keep a sent item, it is sent again after a relaunch
-    // under its own key, and the receipt answers it: still no second note.
-    try? save()
-    removeFiles(item.files)
+    return true
   }
 
   /// Why an item waits after `error` stopped the run; nil for the token,
@@ -803,9 +831,9 @@ public actor Outbox {
     } else {
       post.spot = nil
     }
+    let before = items[i]
     items[i].operation = .post(post)
-    // Unsaved, the note still goes: it asks Here again as it is prepared.
-    try? save()
+    do { try save() } catch { items[i] = before }
   }
 
   /// The item at `i` as `operation`, under a new key, saved before it is
@@ -840,86 +868,6 @@ public actor Outbox {
       // Never logged: the queue holds words.
       throw OutboxNotKept()
     }
-  }
-}
-
-public extension APIClient {
-  /// Sends one queued write under its own idempotency key.
-  func perform(_ item: OutboxItem) async throws(APIError) -> OutboxResult {
-    let key = item.idempotencyKey
-    switch item.operation {
-    case .note(let text, let date, let writtenAt):
-      return .filed(try await createNote(NoteRequest(text: text, date: date, writtenAt: writtenAt), idempotencyKey: key))
-    case .edit(let date, let id, let text, let revision, let tags):
-      return .edited(try await editNote(date: date, id: id, text: text, revision: revision, tags: tags, idempotencyKey: key))
-    case .delete(let date, let id):
-      try await deleteNote(date: date, id: id, idempotencyKey: key)
-      return .deleted
-    case .pins(let pinned):
-      return .pinned(try await setPinned(pinned, idempotencyKey: key))
-    case .post(let post):
-      return .filed(try await createNote(post.request, idempotencyKey: key))
-    case .checkIn(let stop):
-      let receipt = try await report(stop, idempotencyKey: key)
-      return receipt.kept ? .checkedIn(receipt.checkIn) : .notKept(at: receipt.ignoredAt)
-    case .attach(let attach):
-      return .edited(try await addFiles(date: attach.date, id: attach.id, uploads: attach.uploads, idempotencyKey: key).note)
-    case .removeFile(let date, let id, let n):
-      do {
-        return .edited(try await removeFile(date: date, id: id, n: n, idempotencyKey: key).note)
-      } catch where error.status == 404 {
-        // Gone already, the file or its note, as the owner wanted.
-        return .done
-      }
-    }
-  }
-
-  /// Posts each file not posted yet, filling in its upload.
-  private func upload(_ files: inout [QueuedFile], from folder: URL?) async throws(APIError) {
-    for i in files.indices where files[i].upload == nil {
-      let file = files[i]
-      guard let url = folder?.appending(path: file.fileName),
-            let size = (try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.size]) as? Int else {
-        throw APIError(status: 400, code: "file_missing", message: Self.fileMissing)
-      }
-      let start = UploadStart(name: file.name, type: file.type, size: size)
-      var form = try await startUpload(start)
-      do { try await self.post(fileAt: url, name: file.name, to: form) } catch {
-        // A form can expire before its file goes (the app suspended between,
-        // say): one more with a new form, then the refusal is the note's.
-        guard error.code == "upload_refused" else { throw error }
-        form = try await startUpload(start)
-        try await self.post(fileAt: url, name: file.name, to: form)
-      }
-      files[i].upload = form.upload
-      files[i].type = form.type
-    }
-  }
-
-  /// Posts a queued note's files and names its place, so it is ready to send.
-  /// A place that can't be named (no city for the spot, or the day's 100
-  /// spots used) is left off: a note is never held back for its place.
-  func prepare(_ item: OutboxItem, files folder: URL?) async throws(APIError) -> OutboxItem {
-    if case .attach(var attach) = item.operation {
-      try await upload(&attach.files, from: folder)
-      var ready = item
-      ready.operation = .attach(attach)
-      return ready
-    }
-    guard case .post(var post) = item.operation else { return item }
-    try await upload(&post.files, from: folder)
-    if let spot = post.spot, post.place == nil {
-      do {
-        post.place = try await here(spot).place
-        if let venue = post.venue { post.place?.venue = venue }
-      } catch {
-        if error.signedOut || (error.retryable && error.status != 429) { throw error }
-        post.spot = nil
-      }
-    }
-    var ready = item
-    ready.operation = .post(post)
-    return ready
   }
 }
 

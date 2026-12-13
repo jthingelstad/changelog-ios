@@ -11,12 +11,37 @@ import Testing
 
   private func queued(_ inbox: ShareInbox) async throws -> (share: (outbox: Outbox, file: URL), item: OutboxItem) {
     let share = inbox.open()
-    let item = try await share.outbox.enqueue(.post(NotePost(text: "Fixed the gate #house", writtenAt: "2026-10-28T07:45:00-05:00")))
+    let item = try await share.outbox.enqueue(.post(NotePost(text: "Fixed the gate #house", writtenAt: "2026-10-28T07:45:00-05:00")), account: "acct_a")
     return (share, item)
   }
 
   private func names(_ inbox: ShareInbox) -> [String] {
     ((try? FileManager.default.contentsOfDirectory(atPath: inbox.folder.path(percentEncoded: false))) ?? []).filter { $0.hasSuffix(".json") }
+  }
+
+  @Test func aReplacementTokenCannotSendAShareFromAnotherAccount() async throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    AccountBinding.save("acct_a", for: "original", in: defaults)
+    #expect(AccountBinding.verified(for: "original", in: defaults) == "acct_a")
+    #expect(AccountBinding.verified(for: "replacement", in: defaults) == nil)
+    let (inbox, app) = place()
+    let (share, _) = try await queued(inbox)
+    let other = QuickNote.Delivery(client: stubbedClient("different.test"), account: "acct_b")
+    let answer = await QuickNote.send(share, from: inbox, with: other, within: .seconds(1))
+    #expect(answer == .waiting && StubProtocol.requests("different.test").isEmpty)
+    #expect(await inbox.adopt(into: app) == 1)
+    #expect(await app.waiting.first?.account == "acct_a")
+  }
+
+  @Test func lockingEndsReadsButKeepsTheSendingSession() {
+    var session = ReadSession()
+    let started = session
+    session.lock()
+    #expect(session != started)
+    #expect(session.id == started.id)
+    #expect(ReadSession().id != session.id)
   }
 
   @Test func sentInTimeLeavesNothingForTheApp() async throws {
@@ -25,7 +50,8 @@ import Testing
       """))
     let (inbox, app) = place()
     let (share, item) = try await queued(inbox)
-    let outcome = await QuickNote.send(share, from: inbox, with: stubbedClient("quick-filed.test"), within: .seconds(10))
+    let outcome = await QuickNote.send(share, from: inbox, with: .init(client: stubbedClient("quick-filed.test"), account: "acct_a"), within: .seconds(10))
+    #expect(StubProtocol.requests("quick-filed.test").first?.url?.query == "durable=true")
     guard case .filed(let receipt) = outcome else {
       Issue.record("expected filed, got \(outcome)")
       return
@@ -42,7 +68,7 @@ import Testing
     // No answer set for this host: the stub fails as if offline.
     let (inbox, app) = place()
     let (share, item) = try await queued(inbox)
-    let outcome = await QuickNote.send(share, from: inbox, with: stubbedClient("quick-offline.test"), within: .seconds(10))
+    let outcome = await QuickNote.send(share, from: inbox, with: .init(client: stubbedClient("quick-offline.test"), account: "acct_a"), within: .seconds(10))
     #expect(outcome == .waiting)
     #expect(QuickNote.said(outcome) == "Saved. Changelog sends it when it can.")
     #expect(await inbox.adopt(into: app) == 1)
@@ -63,7 +89,7 @@ import Testing
     StubProtocol.set("quick-revoked.test", .init(status: 401, body: #"{"error":{"code":"unauthorized","message":"That token was revoked."}}"#))
     let (inbox, app) = place()
     let (share, _) = try await queued(inbox)
-    let outcome = await QuickNote.send(share, from: inbox, with: stubbedClient("quick-revoked.test"), within: .seconds(10))
+    let outcome = await QuickNote.send(share, from: inbox, with: .init(client: stubbedClient("quick-revoked.test"), account: "acct_a"), within: .seconds(10))
     #expect(outcome == .signedOut)
     #expect(await inbox.adopt(into: app) == 1)
   }
@@ -74,7 +100,7 @@ import Testing
     StubProtocol.set("queue-quick-unread.test", .init(status: 201, body: #"{"receipt":{"shape":"from a newer server"}}"#))
     let (inbox, app) = place()
     let (share, _) = try await queued(inbox)
-    let outcome = await QuickNote.send(share, from: inbox, with: stubbedClient("queue-quick-unread.test"), within: .seconds(10))
+    let outcome = await QuickNote.send(share, from: inbox, with: .init(client: stubbedClient("queue-quick-unread.test"), account: "acct_a"), within: .seconds(10))
     #expect(outcome == .sent)
     #expect(QuickNote.said(outcome) == "Filed.")
     #expect(names(inbox).isEmpty)

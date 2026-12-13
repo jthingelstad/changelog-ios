@@ -133,7 +133,7 @@ public struct DraftStore: Sendable {
       try JSONEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       return true
     } catch {
-      remove(file)
+      if draft.handover == nil { remove(file) }
       return false
     }
   }
