@@ -369,3 +369,29 @@ private actor Script {
     #expect(await Outbox(file: file).waiting.map(\.id) == [old.id, new.id])
   }
 }
+
+@Test func failedQueueRemovalKeepsTheWriteAndItsFile() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+  let fm = FileManager.default
+  defer { try? fm.removeItem(at: root) }
+  let folder = root.appending(path: "queue", directoryHint: .isDirectory)
+  let file = folder.appending(path: "queue.json")
+  let files = root.appending(path: "files", directoryHint: .isDirectory)
+  let outbox = Outbox(file: file, files: files)
+  let photo = QueuedFile(type: "image/jpeg", name: "test.jpg", size: 4)
+  try outbox.keep(Data("jpeg".utf8), as: photo)
+  let item = try await outbox.enqueue(.post(NotePost(text: "test", writtenAt: "2026-10-29T19:02:00-05:00", files: [photo])))
+  // A regular file in place of the directory makes the save fail even as root.
+  let parked = root.appending(path: "parked")
+  try fm.moveItem(at: folder, to: parked)
+  try Data().write(to: URL(fileURLWithPath: folder.path, isDirectory: false))
+  #expect(await !outbox.discard(item.id))
+  let report = await outbox.flush { _ throws(APIError) in .done }
+  #expect(report.stopped?.status == 507 && report.sent.isEmpty)
+  try fm.removeItem(at: folder)
+  try fm.moveItem(at: parked, to: folder)
+  #expect(await outbox.waiting.first?.id == item.id)
+  #expect(await Outbox(file: file, files: files).waiting.first?.id == item.id)
+  let url = try #require(outbox.url(for: photo))
+  #expect(try Data(contentsOf: url) == Data("jpeg".utf8))
+}

@@ -155,6 +155,10 @@ there first, never work around it here.
   can only be deleted. Signing back in to its own account sends it as
   before. Writes an earlier build queued carry no account: the first read
   of `/v1/me` by the token still signed in stamps them with its account.
+  AccountBinding verifies the account and credential together for Share and
+  Siri. ReadSession drops results from a previous sign-in or reading lock.
+  API 1.23.0 keeps an offline create receipt until account deletion when
+  requested with `durable=true`. The map requests pins without archive totals.
 - Today's "mine" (words read back, Edit and Delete) is the activity row's
   `token_id` against `/v1/me`'s `token.id`; the token's name decides only
   for a row from before API 1.4.0, which has no `token_id`.

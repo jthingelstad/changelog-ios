@@ -64,6 +64,7 @@ extension APIClient {
     case nil: break
     }
     if let after { query.append(URLQueryItem(name: "after", value: after)) }
+    query.append(URLQueryItem(name: "totals", value: "false"))
     return try await send("GET", "v1/map/pins", query: query)
   }
 

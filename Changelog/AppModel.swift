@@ -175,7 +175,13 @@ final class AppModel {
   private let outbox: Outbox
   private let drafts: DraftStore
   private let defaults: UserDefaults
-  private var token: String?
+  private(set) var readSession = ReadSession()
+  private var token: String? {
+    didSet {
+      readSession = ReadSession()
+      todayGeneration += 1
+    }
+  }
   /// Nothing is kept until the draft kept before is back, so a launch (a
   /// background refresh among them) can't write an empty box over it.
   @ObservationIgnored private var draftRestored = false
@@ -218,7 +224,10 @@ final class AppModel {
   }
 
   private var client: APIClient? {
-    token.map { APIClient(baseURL: server, token: $0, userAgent: Self.userAgent) }
+    guard let token else { return nil }
+    var client = APIClient(baseURL: server, token: token, userAgent: Self.userAgent)
+    client.signInID = readSession.id
+    return client
   }
 
   var version: String? { me?.version }
@@ -360,7 +369,7 @@ final class AppModel {
       // this phone no longer holds and leaves its note for the new one.
       token = candidate
       todayWords = [:]
-      await took(fresh, from: api(candidate))
+      if let client { await took(fresh, from: client) }
       var ended = true
       do throws(APIError) { try await api(current).revokeToken() } catch { ended = error.signedOut }
       if !ended, token == candidate { readingNotice = Self.oldNotEnded }
@@ -372,15 +381,19 @@ final class AppModel {
   static let oldNotEnded = "Notes is open, but Release Notes couldn't be reached to end this phone's old token. End it on the web, under Settings, API tokens."
 
   private func keep(_ candidate: String) async -> String? {
+    let started = readSession.id
     let probe = APIClient(baseURL: server, token: candidate, userAgent: Self.userAgent)
     do {
       let me = try await probe.me()
+      guard readSession.id == started else { return nil }
       guard me.token.scopes.contains("notes:write") else {
         return "This token can't add notes. Make one with “Add notes” ticked."
       }
       try tokens.write(candidate)
       token = candidate
-      await took(me, from: probe)
+      guard let client else { return nil }
+      await took(me, from: client)
+      guard holds(client) else { return nil }
       phase = .signedIn
       await refresh()
       return nil
@@ -398,6 +411,7 @@ final class AppModel {
     var ended = true
     if let client {
       do throws(APIError) { try await client.revokeToken() } catch { ended = error.signedOut }
+      guard holds(client) else { return }
     }
     forget()
     if !ended { problem = Self.notEnded }
@@ -453,9 +467,13 @@ final class AppModel {
       async let tags = client.tags()
       let fresh = try await me
       await took(fresh, from: client)
-      self.tags = try? await tags
+      let received = try? await tags
+      guard holds(client) else { return }
+      self.tags = received
       problem = nil
+      guard holds(client) else { return }
       await readSoon()
+      guard holds(client) else { return }
       updateWidgets()
       await loadToday()
       await send()
@@ -646,7 +664,9 @@ final class AppModel {
     do {
       let fresh = try await client.me()
       await took(fresh, from: client)
+      guard holds(client) else { return }
       await readSoon()
+      guard holds(client) else { return }
       updateWidgets()
     } catch {
       // A revoked or expired token signs out here as it would on screen.
@@ -684,7 +704,7 @@ final class AppModel {
   /// Marks the newest row as seen, telling of nothing before it.
   private func startActivityCursor() async {
     guard let client, me?.token.scopes.contains("activity") == true,
-          let page = try? await client.activity(kinds: ActivityNotices.families, limit: 1) else { return }
+          let page = try? await client.activity(kinds: ActivityNotices.families, limit: 1), holds(client) else { return }
     defaults.set(page.items.first?.id ?? "", forKey: Self.activityCursor)
   }
 
@@ -703,9 +723,9 @@ final class AppModel {
       return
     }
     // Turned off, or signed out, while the read was out.
-    guard activityNotices == wanted, token != nil, defaults.string(forKey: Self.activityCursor) == cursor else { return }
+    guard activityNotices == wanted, holds(client), defaults.string(forKey: Self.activityCursor) == cursor else { return }
     if let next = ActivityNotices.cursor(after: page.items, previous: cursor) { defaults.set(next, forKey: Self.activityCursor) }
-    guard await PhoneReminders.allowed() else { return }
+    guard await PhoneReminders.allowed(), holds(client) else { return }
     await PhoneReminders.show(ActivityNotices.notices(for: page.items, tokenName: me.token.name, wanted: wanted))
   }
 
@@ -717,8 +737,9 @@ final class AppModel {
 
   func upcoming() async throws(APIError) -> UpcomingList {
     guard let client else { throw .notSignedIn }
-    do {
+    do throws(APIError) {
       let list = try await client.upcoming()
+      guard holds(client) else { throw APIError.notSignedIn }
       soon = WidgetSnapshot.soonest(list.entries)
       updateWidgets()
       return list
@@ -734,8 +755,9 @@ final class AppModel {
   /// search doesn't know) is for the person to fix there and then.
   func saveUpcoming(_ batch: UpcomingBatch, idempotencyKey: String?) async throws(APIError) -> UpcomingSaved {
     guard let client else { throw .notSignedIn }
-    do {
+    do throws(APIError) {
       let saved = try await client.saveUpcoming(batch, idempotencyKey: idempotencyKey)
+      guard holds(client) else { throw APIError.notSignedIn }
       if !batch.dryRun { Task { await updateReminders() } }
       return saved
     } catch {
@@ -746,8 +768,9 @@ final class AppModel {
 
   func deleteUpcoming(_ entry: UpcomingEntry, idempotencyKey: String) async throws(APIError) {
     guard let client else { throw .notSignedIn }
-    do {
+    do throws(APIError) {
       try await client.deleteUpcoming(id: entry.id, revision: entry.revision, idempotencyKey: idempotencyKey)
+      guard holds(client) else { throw APIError.notSignedIn }
       Task { await updateReminders() }
     } catch {
       if error.signedOut { handle(error, from: client) }
@@ -767,7 +790,7 @@ final class AppModel {
       soon = nil
       return
     }
-    if let list = try? await client.upcoming() { soon = WidgetSnapshot.soonest(list.entries) }
+    if let list = try? await client.upcoming(), holds(client) { soon = WidgetSnapshot.soonest(list.entries) }
   }
 
   /// Writes what the widgets show to the App Group, and has them drawn
@@ -796,7 +819,6 @@ final class AppModel {
     let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
     let files = draftFiles
     guard !text.isEmpty || !files.isEmpty else { return }
-    committing += 1
     // The field's tags, then the sticky one; the #words come after them.
     let field = draftTags
     let tags = Hashtags.merge(field, stickyTag.map { [$0] } ?? [])
@@ -807,6 +829,11 @@ final class AppModel {
     let handing = Draft(text: typed, files: files, spot: spot, here: here, venue: venue, spotAt: spotAt, placeOff: placeOff,
                         placeFromMoment: placeFromMoment, day: day, tags: field,
                         handover: Draft.Handover(text: text, writtenAt: stamp))
+    if draftRestored && !drafts.save(handing) {
+      problem = Self.notKept
+      return
+    }
+    committing += 1
     let placed = (spot: placeOff ? nil : spot, here: here, venue: venue, spotAt: spotAt, fromMoment: placeFromMoment)
     var place = placed.here?.place
     place?.venue = placed.venue
@@ -823,7 +850,6 @@ final class AppModel {
     // same place; a Here asked for once, or a moment's place, goes with
     // this note alone.
     if hereByDefault && !placed.fromMoment { placeOff = false } else { clearPlace(off: false) }
-    if draftRestored { drafts.save(handing) }
     let item: OutboxItem
     do {
       if files.isEmpty && placed.spot == nil && tags.isEmpty {
@@ -972,11 +998,10 @@ final class AppModel {
   }
 
   /// Whether `client` holds the token this phone is signed in with.
-  private func holds(_ client: APIClient) -> Bool { client.token == token }
+  private func holds(_ client: APIClient) -> Bool { client.token == token && client.signInID == readSession.id }
 
   // MARK: Whose notes
 
-  static let accountKey = "account"
   /// Set once the notes an earlier build queued have their account, or
   /// can't have one (no token at launch, or signed out first).
   static let stampedKey = "outbox.accounts"
@@ -988,7 +1013,7 @@ final class AppModel {
   private func beginAccounts() {
     guard !accountsBegun else { return }
     accountsBegun = true
-    account = token == nil ? nil : defaults.string(forKey: Self.accountKey)
+    account = token.flatMap { AccountBinding.verified(for: $0, in: defaults) }
     guard !defaults.bool(forKey: Self.stampedKey) else { return }
     if let token { unstamped = token } else { defaults.set(true, forKey: Self.stampedKey) }
   }
@@ -1001,8 +1026,8 @@ final class AppModel {
     guard holds(client) else { return }
     me = fresh
     account = fresh.account
-    defaults.set(fresh.account, forKey: Self.accountKey)
-    AppGroup.defaults?.set(fresh.account, forKey: AppGroup.accountKey)
+    AccountBinding.save(fresh.account, for: client.token, in: defaults)
+    AccountBinding.save(fresh.account, for: client.token, in: AppGroup.defaults)
     guard let unstamped else { return }
     // Another token signed in since: nothing says whose those notes were.
     guard client.token == unstamped else { return endStamping() }
@@ -1012,6 +1037,7 @@ final class AppModel {
     guard holds(client), self.unstamped != nil else { return }
     // Unsaved, they wait, and the next read stamps them.
     guard (try? await outbox.stamp(unknownWith: account)) != nil else { return }
+    guard holds(client) else { return }
     endStamping()
     waiting = await outbox.waiting
   }
@@ -1061,7 +1087,7 @@ final class AppModel {
   }
 
   func discard(_ item: OutboxItem) async {
-    await outbox.discard(item.id)
+    if await outbox.discard(item.id) == false { problem = Self.notKept }
     waiting = await outbox.waiting
   }
 
@@ -1387,7 +1413,8 @@ final class AppModel {
 
   /// Asks Face ID, and reads again what the lock kept back.
   func unlockReading() async {
-    guard lockOn, !unlocked, await ReadingLock.confirm("Open your notes") else { return }
+    let started = readSession
+    guard lockOn, !unlocked, await ReadingLock.confirm("Open your notes"), started == readSession else { return }
     unlocked = true
     await loadToday()
   }
@@ -1397,6 +1424,7 @@ final class AppModel {
   func lockReading() {
     guard lockOn else { return }
     unlocked = false
+    readSession.lock()
     todayGeneration += 1
     todayNotes = todayNotes.filter { $0.mine == true }
     PreviewFiles.sweep()
@@ -1405,7 +1433,8 @@ final class AppModel {
   /// Turning the lock on or off each asks Face ID first, so someone holding
   /// an unlocked phone can't simply turn it off.
   func setLock(_ on: Bool) async {
-    guard on != lockOn, await ReadingLock.confirm(on ? "Lock your notes" : "Stop locking your notes") else { return }
+    let started = readSession
+    guard on != lockOn, await ReadingLock.confirm(on ? "Lock your notes" : "Stop locking your notes"), started == readSession else { return }
     lockOn = on
     // Just proved, so it stays open until the app next leaves the screen.
     unlocked = on
@@ -1414,34 +1443,17 @@ final class AppModel {
 
   /// Reads through this phone's token. One that no longer works signs out;
   /// any other failure is for the screen to say.
-  private func reading<T>(_ read: (APIClient) async throws(APIError) -> T) async throws(APIError) -> T {
+  func reading<T>(_ read: (APIClient) async throws(APIError) -> T) async throws(APIError) -> T {
     guard let client else { throw .notSignedIn }
-    do { return try await read(client) } catch {
+    let started = readSession
+    do throws(APIError) {
+      let answer = try await read(client)
+      guard started == readSession, holds(client), !Task.isCancelled else { throw APIError.notSignedIn }
+      return answer
+    } catch {
       if error.signedOut { handle(error, from: client) }
       throw error
     }
-  }
-
-  func days(before: String?) async throws(APIError) -> DayList {
-    try await reading { (client) async throws(APIError) in try await client.days(before: before) }
-  }
-
-  func day(_ date: String) async throws(APIError) -> DayDetail {
-    try await reading { (client) async throws(APIError) in try await client.day(date, urls: true) }
-  }
-
-  func moreNotes(on date: String, after: String) async throws(APIError) -> NoteList {
-    try await reading { (client) async throws(APIError) in
-      try await client.notes(from: date, to: date, after: after, urls: true)
-    }
-  }
-
-  func search(_ search: NoteSearch, after: String?) async throws(APIError) -> SearchResults {
-    try await reading { (client) async throws(APIError) in try await client.search(search, after: after, urls: true) }
-  }
-
-  func onThisDay(before: String?) async throws(APIError) -> OnThisDay {
-    try await reading { (client) async throws(APIError) in try await client.onThisDay(before: before, urls: true) }
   }
 
   /// Whether a note can be changed from this phone: any note with `notes:all`,
@@ -1453,16 +1465,20 @@ final class AppModel {
   /// A note's file, through a session that keeps nothing on disk: the address
   /// it came with, or a fresh one when that has run out (ten minutes).
   func fileData(_ file: NoteFileEntry, of note: NoteDetail, thumb: Bool) async -> Data? {
+    let started = readSession
+    guard let client, readingOpen || note.mine == true else { return nil }
     func fetch(_ address: String?) async -> Data? {
       // The service's addresses are whole; the dev server's are paths on it.
-      guard let address, let url = URL(string: address, relativeTo: client?.baseURL)?.absoluteURL,
+      guard let address, let url = URL(string: address, relativeTo: client.baseURL)?.absoluteURL,
             let (data, response) = try? await Self.fileSession.data(from: url),
+            started == readSession, holds(client), readingOpen || note.mine == true, !Task.isCancelled,
             let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
       return data
     }
     if let data = await fetch(thumb ? file.thumb?.url : file.url) { return data }
-    guard let client else { return nil }
+    guard started == readSession, !Task.isCancelled else { return nil }
     let fresh = try? await client.fileAddress(date: note.date, id: note.id, n: file.n, thumb: thumb)
+    guard started == readSession, !Task.isCancelled else { return nil }
     return await fetch(fresh?.url)
   }
 
@@ -1505,11 +1521,7 @@ final class AppModel {
   /// Reads a note, to show it or edit it. A token that no longer works signs
   /// out; any other failure is for the screen to say.
   func load(date: String, id: String, urls: Bool = false) async throws(APIError) -> NoteDetail {
-    guard let client else { throw .notSignedIn }
-    do { return try await client.note(date: date, id: id, urls: urls) } catch {
-      if error.signedOut { handle(error, from: client) }
-      throw error
-    }
+    try await reading { (client) async throws(APIError) in try await client.note(date: date, id: id, urls: urls) }
   }
 
   /// Queues an edit to a note's words and files, all of it or none, and
@@ -1834,7 +1846,7 @@ final class AppModel {
   /// longer holds (signed out, or in again, while it was out) says nothing
   /// of this session, and never signs it out.
   private func handle(_ error: APIError, from used: APIClient? = nil) {
-    if let used, used.token != token { return }
+    if let used, !holds(used) { return }
     if error.signedOut {
       forget()
       problem = Self.signedOutReason(error)

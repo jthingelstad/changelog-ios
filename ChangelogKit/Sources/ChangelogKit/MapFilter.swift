@@ -46,8 +46,8 @@ public struct NotePin: Codable, Sendable, Equatable, Hashable {
 
 /// A page of `GET /v1/map/pins`, oldest first.
 public struct MapPinList: Codable, Sendable, Equatable {
-  /// Every note in the archive, placed or not.
-  public var notes: Int
+  /// Older servers also return the archive count. The map only uses pins.
+  public var notes: Int?
   public var pins: [NotePin]
   public var next: String?
 }

@@ -25,6 +25,14 @@ enum DevServer {
 
 @Suite(.enabled(if: DevServer.enabled), .serialized)
 struct DevServerTests {
+  @Test func sharedRichNoteKeepsItsSourceAndDisplaysPlainWords() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let id = env["CHANGELOG_RICH_ID"], let date = env["CHANGELOG_RICH_DATE"] else { return }
+    let note = try await DevServer.client().note(date: date, id: id)
+    #expect(note.isRich && note.text == "**Lake** walk")
+    #expect(note.plainWords == "Lake walk")
+  }
+
   @Test func meDecodes() async throws {
     let me = try await DevServer.client().me()
     #expect(me.apiVersion.hasPrefix("1."))
