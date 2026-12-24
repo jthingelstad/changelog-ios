@@ -1115,19 +1115,50 @@ final class AppModel {
   private func leaveDraft(to account: String?) async {
     guard let owner = defaults.string(forKey: Self.draftOwnerKey), let account, draftRestored else { return }
     if owner != account {
-      let left = Draft(text: draft, files: draftFiles, spot: spot, here: here, venue: venue, placeOff: placeOff)
+      let stamp = Timestamp.string(.now)
+      let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+      let left = Draft(text: draft, files: draftFiles, spot: spot, here: here, venue: venue, spotAt: spotAt, placeOff: placeOff,
+                       placeFromMoment: placeFromMoment, day: day, tags: draftTags,
+                       handover: Draft.Handover(text: words, writtenAt: stamp))
+      let stuck = sticky
       let tags = Hashtags.merge(draftTags, stickyTag.map { [$0] } ?? [])
-      if let operation = left.operation(date: day, writtenAt: Timestamp.string(.now), tags: tags) {
-        // The phone is full: it stays in the box, and the next read tries.
-        guard (try? await outbox.enqueue(operation, account: owner)) != nil else {
+      if let operation = left.operation(date: day, writtenAt: stamp, tags: tags) {
+        // As in `commit()`: kept with the note it is becoming, so a launch
+        // after the app ended here never queues it a second time.
+        guard drafts.save(left) else {
           problem = Self.notKept
           return
         }
+        committing += 1
+        // The queue has the files from here.
+        draftFiles = []
+        dropDraft()
+        guard (try? await outbox.enqueue(operation, account: owner)) != nil else {
+          // The phone is full: back in the box, and the next read tries.
+          draft = draft.isEmpty ? left.text : left.text + "\n" + draft
+          draftFiles = left.files + draftFiles
+          draftTags = Hashtags.merge(left.tags, draftTags)
+          if spot == nil {
+            spot = left.spot
+            here = left.here
+            venue = left.venue
+            spotAt = left.spotAt
+            placeOff = left.placeOff
+            placeFromMoment = left.placeFromMoment
+          }
+          if day == nil { day = left.day }
+          if sticky == nil { sticky = stuck }
+          committing -= 1
+          keepDraft()
+          problem = Self.notKept
+          return
+        }
+        committing -= 1
+        keepDraft()
         waiting = await outbox.waiting
+      } else {
+        dropDraft()
       }
-      // The queue has the files now.
-      draftFiles = []
-      dropDraft()
     }
     defaults.removeObject(forKey: Self.draftOwnerKey)
   }

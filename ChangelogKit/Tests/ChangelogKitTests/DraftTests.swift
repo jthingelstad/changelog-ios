@@ -52,6 +52,24 @@ import Testing
     #expect(exists(photo, in: outbox))
   }
 
+  /// The app ends between queueing that note and emptying the box: the kept
+  /// draft is known for the note in the queue, whatever its shape, so it is
+  /// never queued twice.
+  @Test func aDraftHandedToItsOwnerIsNeverQueuedTwice() async throws {
+    let (store, outbox, root) = place()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stamp = "2026-10-29T07:45:00-05:00"
+    let garden = try Hashtags.spelling("garden").get()
+    for (text, tags) in [(" Planted ", [Tag]()), ("Watered", [garden])] {
+      let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      let left = Draft(text: text, tags: tags, handover: .init(text: words, writtenAt: stamp))
+      #expect(store.save(left))
+      let operation = try #require(left.operation(date: nil, writtenAt: stamp, tags: tags))
+      try await outbox.enqueue(operation, account: "ada")
+      #expect(await store.load(filesIn: outbox) == nil)
+    }
+  }
+
   /// Words alone are a plain note; a place turned off isn't sent; nothing
   /// to keep is no note.
   @Test func aDraftsWriteIsWhatItHolds() throws {
