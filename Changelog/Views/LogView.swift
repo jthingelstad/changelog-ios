@@ -267,7 +267,7 @@ struct VersionHeader: View {
   /// Tomorrow's version, from the server's `days`, never worked out here.
   private var next: (version: String, on: String)? {
     guard let me = model.me, let today = Day.date(me.today),
-          let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today),
+          let tomorrow = Day.calendar.date(byAdding: .day, value: 1, to: today),
           let version = me.version(on: Day.string(tomorrow)) else { return nil }
     return (version, tomorrow.formatted(.dateTime.month(.wide).day()))
   }
@@ -525,7 +525,8 @@ struct EditNoteView: View {
       // Saving, until the change is queued: nothing on the sheet may take
       // off a file the change goes with, or close it (Codex on #51).
       .disabled(saving)
-      .interactiveDismissDisabled(saving)
+      // Changed, only Cancel leaves it: a swipe down lost the words.
+      .interactiveDismissDisabled(saving || canSave)
       .navigationTitle(title)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }

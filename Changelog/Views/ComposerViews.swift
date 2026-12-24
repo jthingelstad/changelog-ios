@@ -26,9 +26,13 @@ struct ComposerTools: View {
         Group {
           PhotosPicker(selection: $picks, maxSelectionCount: max(1, model.roomForFiles), matching: .images,
                        preferredItemEncoding: .compatible) {
-            Image(systemName: "photo.on.rectangle").tappable()
+            if model.loadingFiles {
+              ProgressView().tappable()
+            } else {
+              Image(systemName: "photo.on.rectangle").tappable()
+            }
           }
-          .accessibilityLabel("Add photos")
+          .accessibilityLabel(model.loadingFiles ? "Adding files" : "Add photos")
           Button { camera = true } label: { Image(systemName: "camera").tappable() }
             .accessibilityLabel("Take a photo")
             .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
@@ -56,18 +60,20 @@ struct ComposerTools: View {
       guard !items.isEmpty else { return }
       picks = []
       Task {
-        for item in items { await model.addPhoto(try? await item.loadTransferable(type: Data.self)) }
+        await model.loadingFile {
+          for item in items { await model.addPhoto(try? await item.loadTransferable(type: Data.self)) }
+        }
       }
     }
     .fullScreenCover(isPresented: $camera) {
       CameraView { data in
         camera = false
-        if let data { Task { await model.addPhoto(data) } }
+        if let data { Task { await model.loadingFile { await model.addPhoto(data) } } }
       }
       .ignoresSafeArea()
     }
     .sheet(isPresented: $recording) {
-      RecorderView { data in Task { await model.addRecording(data) } }
+      RecorderView { data in Task { await model.loadingFile { await model.addRecording(data) } } }
         .presentationDetents([.medium]).presentationBackground(Color.paper)
     }
   }
@@ -293,6 +299,12 @@ struct RecorderView: View {
           }
           Waveform(levels: recorder.levels)
             .frame(height: 64)
+          if recorder.silent {
+            Text("The microphone stopped. Add keeps what it heard until then.")
+              .face(.hint)
+              .foregroundStyle(Color.tangerineInk)
+              .multilineTextAlignment(.center)
+          }
           Button {
             if let data = recorder.finish() { done(data) }
             dismiss()

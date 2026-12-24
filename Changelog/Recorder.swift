@@ -1,6 +1,7 @@
 import AVFoundation
 import ChangelogKit
 import Observation
+import UIKit
 
 /// A voice memo: AAC in an .m4a, mono, which Release Notes keeps as
 /// `audio/mp4`. At 64 kbit/s the 50 MB a file may be is over an hour and
@@ -24,6 +25,12 @@ final class Recorder {
   /// Levels heard but not yet drawn, and the beat that draws them.
   private var pending: [Double] = []
   private var pacing: Task<Void, Never>?
+  /// When the microphone last sent sound, quiet or loud.
+  private var heardAt = Date.now
+  /// Nothing from the microphone for a few seconds: a call took it, a headset
+  /// left, or the memo reached its longest. Silence in the room still sends.
+  private(set) var silent = false
+  nonisolated static let patience: TimeInterval = 3
 
   /// The microphone's loudness lately, oldest first, each 0 (silence) to 1
   /// (`VoiceLevel`), one for every `meterInterval` of sound: what the
@@ -62,6 +69,9 @@ final class Recorder {
     }
     self.capture = capture
     state = .recording
+    heardAt = .now
+    // The phone locking itself would end the memo mid-sentence.
+    UIApplication.shared.isIdleTimerDisabled = true
     pacing = Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(Self.meterInterval))
@@ -76,9 +86,12 @@ final class Recorder {
   private func keep(_ new: [Double]) {
     guard capture != nil else { return }
     pending.append(contentsOf: new)
+    heardAt = .now
   }
 
   private func draw() {
+    let quiet = Date.now.timeIntervalSince(heardAt) > Self.patience
+    if quiet != silent { silent = quiet }
     guard !pending.isEmpty else { return }
     // Fallen behind (a slow beat adds up): catch up at once, so the bars
     // never trail the voice.
@@ -116,6 +129,8 @@ final class Recorder {
     pacing?.cancel()
     pacing = nil
     pending = []
+    silent = false
+    UIApplication.shared.isIdleTimerDisabled = false
     state = .idle
     Self.deactivate()
     defer { try? FileManager.default.removeItem(at: capture.url) }
