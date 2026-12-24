@@ -138,6 +138,10 @@ struct SettingsView: View {
 struct PinnedTagsView: View {
   @Environment(AppModel.self) private var model
   @State private var pinned: [Tag] = []
+  /// The pins as this screen read them; nil until the tags have been read,
+  /// and nothing changes before then. Leaving saves only what was changed
+  /// here, never the difference a refresh made meanwhile.
+  @State private var read: [Tag]?
   @State private var adding = ""
   @State private var problem: String?
 
@@ -168,13 +172,21 @@ struct PinnedTagsView: View {
     // Settings hides its bar; this screen needs Back and Edit.
     .toolbar(.visible, for: .navigationBar)
     .toolbar { EditButton() }
-    .onAppear { pinned = model.tags?.pinnedTags ?? [] }
+    .disabled(read == nil)
+    .onAppear(perform: take)
+    .onChange(of: model.tags == nil) { if read == nil { take() } }
     .onDisappear {
-      let before = model.tags?.pinnedTags ?? []
-      if pinned.map(\.key) != before.map(\.key) || pinned.map(\.name) != before.map(\.name) {
+      if let read, pinned.map(\.key) != read.map(\.key) || pinned.map(\.name) != read.map(\.name) {
         Task { await model.setPinned(pinned) }
       }
+      read = nil
     }
+  }
+
+  private func take() {
+    guard let tags = model.tags else { return }
+    pinned = tags.pinnedTags
+    read = pinned
   }
 
   private func add() {

@@ -26,6 +26,10 @@ struct ChangelogApp: App {
         .task { await model.start() }
         // Back online with the app open: what waits goes.
         .task { await model.watchConnection() }
+        // Open past midnight: today is another day, with its own version.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+          if scenePhase == .active, model.phase == .signedIn { Task { await model.refresh() } }
+        }
         .onChange(of: scenePhase) { _, phase in
           if phase == .active { CheckInRecorder.shared.refresh() }
           if phase == .active, model.phase == .signedIn { Task { await model.refresh() } }

@@ -117,6 +117,8 @@ final class AppModel {
   /// Moves on each time a place is asked for, so a fix of the phone that
   /// comes after a moment's place was picked doesn't replace it.
   private var placeAsk = 0
+  /// The place was the last note's, and no draft has begun with it yet.
+  private var spotLeft = false
   /// Moves on when a sign-out drops the draft, so a file still being read
   /// for the old draft is removed, never added to the next one.
   @ObservationIgnored private var draftGeneration = 0
@@ -520,7 +522,8 @@ final class AppModel {
       await took(fresh, from: client)
       let received = try? await tags
       guard holds(client) else { return }
-      self.tags = received
+      // One that failed leaves the tags read before.
+      if let received { self.tags = received }
       problem = nil
       guard holds(client) else { return }
       await readSoon()
@@ -860,16 +863,16 @@ final class AppModel {
 
   // MARK: Writing
 
-  /// Not while a moment goes in: a commit then would send part of it, and
-  /// the rest would land in the next draft, on today.
+  /// Not while a moment or a file goes in: a commit then would send part of
+  /// it, and the rest would land in the next draft, on today.
   var canCommit: Bool {
-    !addingMoment && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftFiles.isEmpty)
+    !addingMoment && !loadingFiles && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftFiles.isEmpty)
   }
 
   /// Queues the draft with the moment it was typed, then tries to send. If
   /// the phone can't keep the queue, the words, files and place go back.
   func commit() async {
-    guard !addingMoment else { return }
+    guard !addingMoment, !loadingFiles else { return }
     let typed = draft
     let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
     let files = draftFiles
@@ -907,7 +910,14 @@ final class AppModel {
     // With "Add where I am" on, the next note within ten minutes takes the
     // same place; a Here asked for once, or a moment's place, goes with
     // this note alone.
-    if hereByDefault && !placed.fromMoment { placeOff = false } else { clearPlace(off: false) }
+    if hereByDefault && !placed.fromMoment {
+      placeOff = false
+      spotLeft = spot != nil
+    } else {
+      clearPlace(off: false)
+      // A Here still finding the phone was for this note, not the next.
+      placeAsk += 1
+    }
     let item: OutboxItem
     do {
       item = try await outbox.enqueue(operation, account: account)
@@ -922,6 +932,7 @@ final class AppModel {
       draft = draft.isEmpty ? typed : typed + "\n" + draft
       draftFiles = files + draftFiles
       draftTags = Hashtags.merge(field, draftTags)
+      spotLeft = false
       if spot == nil, let kept = placed.spot {
         spot = kept
         here = placed.here
@@ -1028,7 +1039,7 @@ final class AppModel {
       lastFiled = last
       let badges = report.filed.flatMap { $0.unlocked ?? [] }
       toast = badges.isEmpty ? "Filed in \(last.note.version)." : "Unlocked: \(badges.map(\.name).joined(separator: ", "))"
-      if last.note.date == me?.today {
+      if report.filed.contains(where: { $0.note.date == me?.today }) {
         me?.wroteToday = true
         updateWidgets()
       }
@@ -1265,6 +1276,7 @@ final class AppModel {
     placeFromMoment = kept.placeFromMoment
     day = kept.day
     draftTags = kept.tags
+    spotLeft = spot != nil && kept.text.isEmpty && kept.files.isEmpty
     let outbox = self.outbox
     for file in kept.files where file.isPhoto {
       Task {
@@ -1283,6 +1295,17 @@ final class AppModel {
 
   var canAddFiles: Bool { me?.token.scopes.contains("media:write") == true }
   var roomForFiles: Int { max(0, MediaType.maxFiles - draftFiles.count) }
+
+  /// Files picked and not yet in the draft: a photo still coming from iCloud,
+  /// or being kept. Commit waits for them.
+  private var filesLoading = 0
+  var loadingFiles: Bool { filesLoading > 0 }
+
+  func loadingFile(_ load: () async -> Void) async {
+    filesLoading += 1
+    defer { filesLoading -= 1 }
+    await load()
+  }
 
   /// A photo from the library or the camera: JPEG, PNG, GIF and WebP as
   /// they are, anything else made a JPEG with its time and place kept.
@@ -1320,7 +1343,8 @@ final class AppModel {
     draftFiles.append(file)
     thumbnails[file.id] = thumbnail
     problem = nil
-    await draftStarted()
+    // Not waited for: the file is in, and Commit can go.
+    Task { await draftStarted() }
   }
 
   /// Why a file wasn't kept, in words for the person.
@@ -1390,7 +1414,12 @@ final class AppModel {
     // A moment's place, or a moment from another day, isn't where the
     // phone is now.
     guard hereByDefault, !placeOff, !locating, !placeFromMoment, day == nil else { return }
+    let left = spotLeft
+    spotLeft = false
     if let spotAt, spotAt > .now.addingTimeInterval(-600) { return }
+    // The last note's place, and old: a note sent before the phone is found
+    // goes without one rather than with that.
+    if left { clearPlace(off: false) }
     await locate()
   }
 
@@ -1421,6 +1450,7 @@ final class AppModel {
   /// is kept and named when the note is sent.
   private func name(_ found: Spot, venue chosen: String? = nil) async {
     spot = found
+    spotLeft = false
     spotAt = .now
     here = nil
     venue = chosen
@@ -1529,6 +1559,7 @@ final class AppModel {
     here = nil
     venue = nil
     spotAt = nil
+    spotLeft = false
     placeOff = off
     placeFromMoment = false
   }
@@ -1791,7 +1822,7 @@ final class AppModel {
   /// reads stays by day; the day before too, for a row about a stop that has
   /// since merged with one that began before midnight. Nil once it has gone.
   func checkIn(day: String, id: String) async throws(APIError) -> CheckIn? {
-    let from = Day.date(day).flatMap { Calendar.current.date(byAdding: .day, value: -1, to: $0) }.map(Day.string) ?? day
+    let from = Day.date(day).flatMap { Day.calendar.date(byAdding: .day, value: -1, to: $0) }.map(Day.string) ?? day
     var stay: CheckIn?
     try await Pages.read({ (cursor) async throws(APIError) in
       try await reading { (client) async throws(APIError) in try await client.checkIns(from: from, to: day, before: cursor) }

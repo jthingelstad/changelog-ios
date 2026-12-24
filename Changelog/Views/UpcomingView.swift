@@ -313,7 +313,7 @@ struct UpcomingEditor: View {
           Section {
             if draft.kind.annual {
               Picker("Month", selection: $draft.month) {
-                ForEach(1...12, id: \.self) { Text(Calendar.current.monthSymbols[$0 - 1]).tag($0) }
+                ForEach(1...12, id: \.self) { Text(Day.calendar.monthSymbols[$0 - 1]).tag($0) }
               }
               Picker("Day", selection: $draft.day) {
                 ForEach(1...UpcomingDraft.days(in: draft.month), id: \.self) { Text("\($0)").tag($0) }
@@ -609,15 +609,24 @@ extension UpcomingKind {
 }
 
 /// Days as the API writes them, `YYYY-MM-DD`, read and written in this
-/// phone's calendar, so the day picked is the day sent.
+/// phone's time zone, so the day picked is the day sent.
 enum Day {
+  /// Always Gregorian, as the API's days are: on a phone set to the Buddhist
+  /// calendar, 2026 was sent as 2569.
+  static var calendar: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = .current
+    calendar.timeZone = .current
+    return calendar
+  }
+
   static func date(_ day: String) -> Date? {
     guard let (y, m, d) = UpcomingDraft.parse(day) else { return nil }
-    return Calendar.current.date(from: DateComponents(year: y, month: m, day: d, hour: 12))
+    return calendar.date(from: DateComponents(year: y, month: m, day: d, hour: 12))
   }
 
   static func string(_ date: Date) -> String {
-    let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+    let c = calendar.dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
   }
 

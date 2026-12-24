@@ -163,7 +163,8 @@ struct ActivityView: View {
     guard model.hasActivity else { return }
     loading = true
     defer { loading = false }
-    guard let page = await model.activity(before: more ? next : nil, kinds: filter.kinds) else { return }
+    let asked = filter
+    guard let page = await model.activity(before: more ? next : nil, kinds: asked.kinds), asked == filter else { return }
     items = more ? items + page.items : page.items
     next = page.next
   }
