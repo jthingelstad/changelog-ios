@@ -405,7 +405,8 @@ final class AppModel {
   }
 
   /// Revokes the token on the server, then forgets it. Notes still waiting
-  /// stay on the phone for the next sign-in. When Release Notes can't be
+  /// stay on the phone for the next sign-in; the draft and the sticky tag
+  /// don't. When Release Notes can't be
   /// reached to end the token, the sign-in screen says to end it on the web.
   func signOut() async {
     var ended = true
@@ -414,7 +415,26 @@ final class AppModel {
       guard holds(client) else { return }
     }
     forget()
+    dropDraft()
     if !ended { problem = Self.notEnded }
+  }
+
+  /// Signing out is the owner leaving this phone: what was being typed, its
+  /// files and place, and the sticky tag go too, so whoever signs in next
+  /// starts clean (Jamie, 2026-12-24). Only a chosen sign-out does this. A
+  /// token that stopped working keeps both, for the owner signing in again.
+  private func dropDraft() {
+    let files = draftFiles
+    draft = ""
+    draftFiles = []
+    draftTags = []
+    thumbnails = [:]
+    day = nil
+    momentNotice = nil
+    clearPlace(off: false)
+    sticky = nil
+    keepDraft()
+    outbox.removeFiles(files)
   }
 
   static let notEnded = "Changelog signed out, but Release Notes couldn't be reached to end its token. End it on the web, under Settings, API tokens."

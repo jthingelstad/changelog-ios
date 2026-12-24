@@ -115,7 +115,7 @@ struct SettingsView: View {
       .confirmationDialog("Sign out of Changelog?", isPresented: $confirmSignOut, titleVisibility: .visible) {
         Button("Sign out and revoke this token", role: .destructive) { Task { await model.signOut() } }
       } message: {
-        Text("The token stops working everywhere. Notes still waiting stay on this phone.")
+        Text("The token stops working everywhere. Notes still waiting stay on this phone. A note you were writing and your sticky tag are cleared.")
       }
     }
   }

@@ -228,6 +228,11 @@ there first, never work around it here.
   the notes it wrote, by id, for Log's Today (`TodayWords`). The Notes tab's
   one button is the only way to upgrade: no pop-up anywhere else, and the
   switches, the queue and the draft stay.
+- A chosen sign-out clears the draft (its words, files, tags and place) and
+  the sticky tag (Jamie, 2026-12-24: "Approved: clear the draft and sticky
+  tag on sign-out in Changelog for iPhone"), and the dialog says so. Notes
+  already waiting in the queue stay. A token that stopped working signs the
+  app out but keeps both, for the same owner signing in again.
 - A note's words and files are held in memory only: never on disk, in the App
   Group, a widget, a notification or what Siri says. The JSON comes `no-store`.
   Files come through an ephemeral session; a file open in Quick Look sits in
