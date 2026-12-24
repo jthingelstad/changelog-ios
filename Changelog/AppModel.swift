@@ -296,10 +296,17 @@ final class AppModel {
     case .problem(let said): return said
     case .granted(let answer): grant = answer
     }
-    guard let problem = await keep(grant.accessToken) else { return nil }
+    let made = APIClient(baseURL: server, token: grant.accessToken, userAgent: Self.userAgent)
+    guard let problem = await keep(grant.accessToken) else {
+      // Kept without a word, yet not the token in use: the session changed
+      // while it was being checked (signed out, or another sign-in won). It
+      // is ended like any other this sign-in made and the app didn't keep.
+      if token != grant.accessToken { try? await made.revokeToken() }
+      return nil
+    }
     // A token this sign-in made that the app can't keep is ended, not left
     // behind in the owner's list.
-    try? await APIClient(baseURL: server, token: grant.accessToken, userAgent: Self.userAgent).revokeToken()
+    try? await made.revokeToken()
     return grant.scope.split(separator: " ").contains("notes:write")
       ? problem : "Changelog needs “Add notes” to send notes. Sign in again with it ticked."
   }
