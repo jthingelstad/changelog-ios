@@ -29,8 +29,8 @@ jobs:
       # Debug ran fine (a task group, build 53's crash on launch).
       - name: ChangelogKit tests, optimized
         run: swift test -c release -Xswiftc -enable-testing --package-path ChangelogKit
-      - name: Build the app for the simulator
+      - name: Build the app and UI tests for the simulator
         run: >
           xcodebuild -project Changelog.xcodeproj -scheme Changelog
           -destination 'generic/platform=iOS Simulator'
-          -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build
+          -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build-for-testing
