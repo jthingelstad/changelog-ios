@@ -48,6 +48,16 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: source.path))
   }
 
+  /// A shared file gone from the phone can't come back: the words come in
+  /// all the same, and sending says which file is missing.
+  @Test func aShareWhoseFileIsGoneStillBringsItsWords() async throws {
+    let (inbox, app) = place()
+    let (item, file) = try await leftOver(inbox)
+    try FileManager.default.removeItem(at: inbox.files.appending(path: file.fileName))
+    #expect(await inbox.adopt(into: app) == 1)
+    #expect(await app.waiting.map(\.text) == [item.text])
+  }
+
   @Test func aShareTheExtensionIsStillSendingWaits() async throws {
     let (inbox, app) = place()
     let share = inbox.open()

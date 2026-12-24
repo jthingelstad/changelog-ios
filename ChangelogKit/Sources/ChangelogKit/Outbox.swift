@@ -385,8 +385,9 @@ public struct OutboxNotKept: Error, Sendable, Equatable {}
 /// are kept as one JSON file in the app's own container, oldest first.
 public actor Outbox {
   public typealias Sender = @Sendable (OutboxItem) async throws(APIError) -> OutboxResult
-  /// Makes an item ready to send (posts its files, names its place) and
-  /// answers it changed; the Outbox saves it before sending, so a resend
+  /// Takes an item a step nearer to ready (posts a file, names its place)
+  /// and answers it changed. The Outbox saves each step and asks again until
+  /// the item is ready, so nothing posted is posted twice and a resend
   /// carries the same uploads under the same key.
   public typealias Preparer = @Sendable (OutboxItem, URL?) async throws(APIError) -> OutboxItem
 
@@ -498,6 +499,9 @@ public actor Outbox {
         let source = folder.appending(path: file.fileName)
         guard let target = url(for: file) else { throw OutboxNotKept() }
         if FileManager.default.fileExists(atPath: target.path(percentEncoded: false)) { continue }
+        // Gone for good: the words still come in, and the note says a file
+        // is missing when it is sent, rather than the share waiting unseen.
+        if !FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) { continue }
         do {
           try keep(Data(contentsOf: source, options: .mappedIfSafe), as: file)
         } catch {
@@ -652,18 +656,20 @@ public actor Outbox {
   /// are taken off it and off the phone, so one Release Notes refused (a
   /// token that can't add files) needn't hold back the words. An edit goes
   /// from `revision` (nil: the one it was read at), read again after it
-  /// changed somewhere else.
+  /// changed somewhere else. A note stamped by a clock that ran fast, which
+  /// Release Notes refuses, is stamped now instead.
   public func retry(_ id: UUID, text: String, keeping files: Set<UUID>? = nil, revision: String? = nil) throws(OutboxNotKept) {
     guard let i = items.firstIndex(where: { $0.id == id }) else { return }
     let before = items[i]
     var dropped: [QueuedFile] = []
     switch items[i].operation {
     case .note(_, let date, let writtenAt):
-      items[i].operation = .note(text: text, date: date, writtenAt: writtenAt)
+      items[i].operation = .note(text: text, date: date, writtenAt: Timestamp.past(writtenAt))
     case .edit(let date, let note, _, let read, let tags):
       items[i].operation = .edit(date: date, id: note, text: text, revision: revision ?? read, tags: tags)
     case .post(var post):
       post.text = text
+      post.writtenAt = Timestamp.past(post.writtenAt)
       if let files {
         dropped = post.files.filter { !files.contains($0.id) }
         post.files.removeAll { !files.contains($0.id) }
@@ -717,16 +723,16 @@ public actor Outbox {
       // Set once the write itself is asked for: a 2xx then means it was done.
       var asked = false
       do throws(APIError) {
-        if let prepare, !item.ready {
+        while let prepare, !item.ready {
           let ready: OutboxItem
           do throws(APIError) { ready = try await prepare(item, filesFolder) } catch {
             guard error.status == 429, item.needsUploads, let i = items.firstIndex(where: { $0.id == item.id }) else { throw error }
             items[i].attempts += 1
             filesHeld = error
-            continue
+            continue sending
           }
           // Discarded while its files went up.
-          guard let i = items.firstIndex(where: { $0.id == item.id }) else { continue }
+          guard let i = items.firstIndex(where: { $0.id == item.id }) else { continue sending }
           // Saved before sending: from here on, every resend is this request.
           // Unsaved, it doesn't go, or a relaunch would prepare it again and
           // send other uploads under the same key.
@@ -738,6 +744,8 @@ public actor Outbox {
             report.stopped = stopped
             break sending
           }
+          // Nothing more it can do: Release Notes says what is wrong with it.
+          if ready.operation == before { break }
           item.operation = ready.operation
         }
         asked = true
@@ -889,5 +897,11 @@ public enum Timestamp {
   /// RFC 3339 with the local offset: "2026-10-28T23:58:40-05:00".
   public static func string(_ date: Date, timeZone: TimeZone = .current) -> String {
     date.formatted(Date.ISO8601FormatStyle(timeZoneSeparator: .colon, timeZone: timeZone))
+  }
+
+  /// `stamp`, or now when it is still to come.
+  static func past(_ stamp: String, now: Date = .now) -> String {
+    guard let at = try? Date(stamp, strategy: Date.ISO8601FormatStyle(timeZoneSeparator: .colon)), at > now else { return stamp }
+    return string(now)
   }
 }

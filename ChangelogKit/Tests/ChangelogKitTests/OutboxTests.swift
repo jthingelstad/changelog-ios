@@ -17,6 +17,24 @@ private actor Script {
   }
 }
 
+/// Posts one file a call, failing once at the `failing`th try.
+private actor Posts {
+  var posted: [String] = []
+  var tries = 0
+  let failing: Int
+  init(failing: Int) { self.failing = failing }
+  func next(_ item: OutboxItem) throws(APIError) -> OutboxItem {
+    tries += 1
+    if tries == failing { throw APIError(status: 0, code: "network", message: "offline") }
+    guard case .post(var post) = item.operation, let i = post.files.firstIndex(where: { $0.upload == nil }) else { return item }
+    posted.append(post.files[i].name)
+    post.files[i].upload = String(repeating: "\(i)", count: 32)
+    var ready = item
+    ready.operation = .post(post)
+    return ready
+  }
+}
+
 @Suite struct OutboxTests {
   @Test func sendsOldestFirstAndEmpties() async throws {
     let outbox = Outbox(file: nil)
@@ -318,6 +336,66 @@ private actor Script {
     let waiting = await outbox.waiting
     #expect(waiting.map(\.id) == [first.id, later.id])
     #expect(waiting.map(\.status) == ["Waiting for today’s file limit to reset", "Waiting for today’s file limit to reset"])
+  }
+
+  /// The connection drops at the third file: the two already posted are
+  /// kept, across a relaunch too, and only the rest go up next time.
+  @Test func filesPostedBeforeAFailureAreNotPostedAgain() async throws {
+    let dir = folder()
+    let file = dir.appending(path: "outbox.json")
+    let files = (1...4).map { QueuedFile(type: "image/jpeg", name: "\($0).jpg", size: 5) }
+    let outbox = Outbox(file: file)
+    try await outbox.enqueue(.post(NotePost(text: "The lake", writtenAt: "2026-10-29T07:45:00-05:00", files: files)))
+    let posts = Posts(failing: 3)
+    let prepare: Outbox.Preparer = { item, _ throws(APIError) in try await posts.next(item) }
+    let script = Script([.success(.filed(receipt("a")))])
+    let first = await outbox.flush(prepare: prepare) { item throws(APIError) in try await script.next(item) }
+    #expect(first.stopped?.status == 0)
+    #expect(await outbox.waiting.first?.files.map { $0.upload != nil } == [true, true, false, false])
+    let again = Outbox(file: file)
+    let second = await again.flush(prepare: prepare) { item throws(APIError) in try await script.next(item) }
+    #expect(second.filed.count == 1)
+    #expect(await posts.posted == ["1.jpg", "2.jpg", "3.jpg", "4.jpg"])
+    #expect(await script.sent.first?.ready == true)
+  }
+
+  /// A preparer that can't get further leaves the answer to Release Notes,
+  /// never a loop.
+  @Test func anItemThatCantBeMadeReadyIsAskedOnce() async throws {
+    let outbox = Outbox(file: nil)
+    let photo = QueuedFile(type: "image/jpeg", name: "lake.jpg", size: 5)
+    try await outbox.enqueue(.post(NotePost(text: "x", writtenAt: "2026-10-29T07:45:00-05:00", files: [photo])))
+    let refusal = APIError(status: 400, code: "invalid_request", message: "no")
+    let forms = Script([.success(.done)])
+    let script = Script([.failure(refusal)])
+    let prepare: Outbox.Preparer = { item, _ throws(APIError) in
+      _ = try await forms.next(item)
+      return item
+    }
+    let report = await outbox.flush(prepare: prepare) { item throws(APIError) in try await script.next(item) }
+    #expect(report.refused.count == 1)
+  }
+
+  /// A clock that ran fast stamps a note Release Notes refuses. Fixed, it
+  /// is stamped now; a note from the past keeps its own moment.
+  @Test func aNoteFromAFastClockGoesAgainStampedNow() async throws {
+    let outbox = Outbox(file: nil)
+    let early = try await outbox.enqueue(text: "early", writtenAt: .now.addingTimeInterval(7200))
+    let post = try await outbox.enqueue(.post(NotePost(text: "tagged", writtenAt: Timestamp.string(.now.addingTimeInterval(7200)), tags: ["a"])))
+    let past = try await outbox.enqueue(.note(text: "past", date: nil, writtenAt: "2026-10-29T07:45:00-05:00"))
+    for item in [early, post, past] { try await outbox.retry(item.id, text: item.text ?? "") }
+    let stamps = await outbox.waiting.map { item in
+      switch item.operation {
+      case .note(_, _, let at): at
+      case .post(let post): post.writtenAt
+      default: ""
+      }
+    }
+    for stamp in stamps.prefix(2) {
+      let at = try Date(stamp, strategy: Date.ISO8601FormatStyle(timeZoneSeparator: .colon))
+      #expect(abs(at.timeIntervalSinceNow) < 60)
+    }
+    #expect(stamps.last == "2026-10-29T07:45:00-05:00")
   }
 
   private func folder() -> URL {
