@@ -869,6 +869,7 @@ final class AppModel {
       return
     }
     committing += 1
+    let began = draftGeneration
     let placed = (spot: placeOff ? nil : spot, here: here, venue: venue, spotAt: spotAt, fromMoment: placeFromMoment)
     var place = placed.here?.place
     place?.venue = placed.venue
@@ -896,6 +897,13 @@ final class AppModel {
                                         account: account)
       }
     } catch {
+      // Signed out meanwhile: the draft this would put back was dropped.
+      guard began == draftGeneration else {
+        committing -= 1
+        keepDraft()
+        outbox.removeFiles(files)
+        return
+      }
       draft = draft.isEmpty ? typed : typed + "\n" + draft
       draftFiles = files + draftFiles
       draftTags = Hashtags.merge(field, draftTags)
