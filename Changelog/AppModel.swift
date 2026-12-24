@@ -117,6 +117,9 @@ final class AppModel {
   /// Moves on each time a place is asked for, so a fix of the phone that
   /// comes after a moment's place was picked doesn't replace it.
   private var placeAsk = 0
+  /// Moves on when a sign-out drops the draft, so a file still being read
+  /// for the old draft is removed, never added to the next one.
+  @ObservationIgnored private var draftGeneration = 0
   private var spotAt: Date?
   /// The owner left the place off this draft.
   private var placeOff = false {
@@ -412,7 +415,13 @@ final class AppModel {
     var ended = true
     if let client {
       do throws(APIError) { try await client.revokeToken() } catch { ended = error.signedOut }
-      guard holds(client) else { return }
+      // Signed out meanwhile by an answer that said the token is over: the
+      // owner still chose to leave, so the draft goes. Signed in again
+      // meanwhile: that session's draft is not this sign-out's to take.
+      guard holds(client) else {
+        if token == nil { dropDraft() }
+        return
+      }
     }
     forget()
     dropDraft()
@@ -424,6 +433,10 @@ final class AppModel {
   /// starts clean (Jamie, 2026-12-24). Only a chosen sign-out does this. A
   /// token that stopped working keeps both, for the owner signing in again.
   private func dropDraft() {
+    // A photo, memo or moment still being read, or the phone still being
+    // found, belongs to the draft that is going: none lands in the next.
+    draftGeneration += 1
+    placeAsk += 1
     let files = draftFiles
     draft = ""
     draftFiles = []
@@ -1194,8 +1207,12 @@ final class AppModel {
       problem = Self.tooManyFiles
       return
     }
+    guard token != nil else { return }
+    let began = draftGeneration
     switch await keepPhoto(data, number: draftFiles.filter(\.isPhoto).count + 1) {
-    case .success(let kept): await added(kept.file, thumbnail: kept.thumbnail)
+    case .success(let kept):
+      guard began == draftGeneration else { return outbox.removeFiles([kept.file]) }
+      await added(kept.file, thumbnail: kept.thumbnail)
     case .failure(let refusal): problem = refusal.message
     }
   }
@@ -1205,8 +1222,12 @@ final class AppModel {
       problem = Self.tooManyFiles
       return
     }
+    guard token != nil else { return }
+    let began = draftGeneration
     switch await keepRecording(data, number: draftFiles.filter(\.isRecording).count + 1) {
-    case .success(let file): await added(file, thumbnail: nil)
+    case .success(let file):
+      guard began == draftGeneration else { return outbox.removeFiles([file]) }
+      await added(file, thumbnail: nil)
     case .failure(let refusal): problem = refusal.message
     }
   }
@@ -1394,8 +1415,11 @@ final class AppModel {
       }
     }
     // One photo after another, each read off the main actor.
+    let began = draftGeneration
     for url in made.photos {
-      await addPhoto(await Task.detached { try? Data(contentsOf: url) }.value)
+      let data = await Task.detached { try? Data(contentsOf: url) }.value
+      guard began == draftGeneration else { return nil }
+      await addPhoto(data)
     }
     return made.spot
   }
