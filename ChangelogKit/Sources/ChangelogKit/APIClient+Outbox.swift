@@ -31,9 +31,9 @@ public extension APIClient {
     }
   }
 
-  /// Posts each file not posted yet, filling in its upload.
+  /// Posts the first file not posted yet, filling in its upload.
   private func upload(_ files: inout [QueuedFile], from folder: URL?) async throws(APIError) {
-    for i in files.indices where files[i].upload == nil {
+    if let i = files.firstIndex(where: { $0.upload == nil }) {
       let file = files[i]
       guard let url = folder?.appending(path: file.fileName),
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.size]) as? Int else {
@@ -53,7 +53,10 @@ public extension APIClient {
     }
   }
 
-  /// Posts a queued note's files and names its place, so it is ready to send.
+  /// The next step in getting a queued note ready to send: one file posted,
+  /// or, once they all are, its place named. The Outbox saves each step and
+  /// asks again until the note is ready, so a connection lost at the fourth
+  /// file doesn't post the first three over again.
   /// A place that can't be named (no city for the spot, or the day's 100
   /// spots used) is left off: a note is never held back for its place.
   func prepare(_ item: OutboxItem, files folder: URL?) async throws(APIError) -> OutboxItem {
@@ -65,7 +68,7 @@ public extension APIClient {
     }
     guard case .post(var post) = item.operation else { return item }
     try await upload(&post.files, from: folder)
-    if let spot = post.spot, post.place == nil {
+    if let spot = post.spot, post.place == nil, post.files.allSatisfy({ $0.upload != nil }) {
       do {
         post.place = try await here(spot).place
         if let venue = post.venue { post.place?.venue = venue }

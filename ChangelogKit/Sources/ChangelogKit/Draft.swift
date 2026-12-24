@@ -82,6 +82,20 @@ public struct Draft: Codable, Sendable, Equatable {
     handover = try c.decodeIfPresent(Handover.self, forKey: .handover)
   }
 
+  /// The write this draft makes, stamped `writtenAt`: a note of words alone,
+  /// or one with its files, place and tags (`tags`: its own and the sticky
+  /// one). Nil without words or files.
+  public func operation(date: String?, writtenAt: String, tags: [Tag]) -> OutboxOperation? {
+    let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !words.isEmpty || !files.isEmpty else { return nil }
+    let at = placeOff ? nil : spot
+    if files.isEmpty && at == nil && tags.isEmpty { return .note(text: words, date: date, writtenAt: writtenAt) }
+    var place = at == nil ? nil : here?.place
+    place?.venue = venue
+    return .post(NotePost(text: words, date: date, writtenAt: writtenAt, files: files, spot: at, place: place, venue: venue,
+                          tags: tags.map(\.name)))
+  }
+
   /// No words, files or place: nothing to keep.
   public var isEmpty: Bool {
     text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty && spot == nil

@@ -273,7 +273,15 @@ final class AppModel {
     }
     #endif
     phase = token == nil ? .signedOut : .signedIn
-    if phase == .signedIn { await refresh() }
+    if phase == .signedIn { await refresh() } else { await endReminders() }
+  }
+
+  /// Signed out in the background, the app may have been suspended before
+  /// the phone's reminders were cleared: a launch signed out clears them.
+  /// Not while the phone is locked, when a token there can't be read either.
+  private func endReminders() async {
+    guard token == nil, UIApplication.shared.isProtectedDataAvailable else { return }
+    await updateReminders()
   }
 
   /// Checks a pasted token with `/v1/me` before keeping it.
@@ -460,6 +468,7 @@ final class AppModel {
   static let notEnded = "Changelog signed out, but Release Notes couldn't be reached to end its token. End it on the web, under Settings, API tokens."
 
   private func forget() {
+    if let account { defaults.set(account, forKey: Self.draftOwnerKey) }
     AccountBinding.invalidate(in: AppGroup.defaults)
     AccountBinding.invalidate(in: defaults)
     tokens.clear()
@@ -700,9 +709,9 @@ final class AppModel {
   /// read who this is, send what waits, read the reminders again, and look
   /// for activity to tell of.
   func backgroundRefresh() async {
-    if token == nil { token = tokens.read() }
+    if token == nil, let kept = tokens.read() { token = kept }
     beginAccounts()
-    guard let client else { return }
+    guard let client else { return await endReminders() }
     do {
       let fresh = try await client.me()
       await took(fresh, from: client)
@@ -712,7 +721,11 @@ final class AppModel {
       updateWidgets()
     } catch {
       // A revoked or expired token signs out here as it would on screen.
-      if error.signedOut { return handle(error, from: client) }
+      if error.signedOut {
+        handle(error, from: client)
+        // Awaited: iOS suspends the app as soon as this returns.
+        return await updateReminders()
+      }
     }
     // Not before Release Notes said to try again (a day's limit runs to
     // midnight UTC): a refresh that came for the widgets, reminders or
@@ -878,12 +891,14 @@ final class AppModel {
     committing += 1
     let began = draftGeneration
     let placed = (spot: placeOff ? nil : spot, here: here, venue: venue, spotAt: spotAt, fromMoment: placeFromMoment)
-    var place = placed.here?.place
-    place?.venue = placed.venue
     // A moment's day, while it is still before today; without `/v1/me` yet,
     // as it was when the moment was picked.
     let filedDay = day
     let date = filedDay.flatMap { day in me.map { day < $0.today ? day : nil } ?? day }
+    guard let operation = handing.operation(date: date, writtenAt: stamp, tags: tags) else {
+      committing -= 1
+      return
+    }
     draft = ""
     draftFiles = []
     draftTags = []
@@ -895,14 +910,7 @@ final class AppModel {
     if hereByDefault && !placed.fromMoment { placeOff = false } else { clearPlace(off: false) }
     let item: OutboxItem
     do {
-      if files.isEmpty && placed.spot == nil && tags.isEmpty {
-        item = try await outbox.enqueue(.note(text: text, date: date, writtenAt: stamp), account: account)
-      } else {
-        item = try await outbox.enqueue(.post(NotePost(text: text, date: date, writtenAt: stamp, files: files,
-                                                       spot: placed.spot, place: placed.spot == nil ? nil : place,
-                                                       venue: placed.venue, tags: tags.map(\.name))),
-                                        account: account)
-      }
+      item = try await outbox.enqueue(operation, account: account)
     } catch {
       // Signed out meanwhile: the draft this would put back was dropped.
       guard began == draftGeneration else {
@@ -933,7 +941,7 @@ final class AppModel {
     for file in files { thumbnails[file.id] = nil }
     waiting = await outbox.waiting
     // Here is still naming this spot: that answer names the note, then sends.
-    if let spot = placed.spot, place == nil, naming == spot {
+    if let spot = placed.spot, placed.here?.place == nil, naming == spot {
       waitingOnName.append(item.id)
       return
     }
@@ -1078,6 +1086,8 @@ final class AppModel {
     guard holds(client) else { return }
     me = fresh
     account = fresh.account
+    await leaveDraft(to: fresh.account)
+    guard holds(client) else { return }
     AccountBinding.save(fresh.account, for: client.token, in: defaults)
     AccountBinding.save(fresh.account, for: client.token, in: AppGroup.defaults)
     guard let unstamped else { return }
@@ -1092,6 +1102,34 @@ final class AppModel {
     guard holds(client) else { return }
     endStamping()
     waiting = await outbox.waiting
+  }
+
+  /// The account signed out by its token ending, whose draft and sticky tag
+  /// stayed for it to sign in again.
+  private static let draftOwnerKey = "draft.account"
+
+  /// The account now signed in is another than the one the draft was
+  /// written in: its note goes to the queue under that account, where Log
+  /// holds it and asks before it goes anywhere (as every note written under
+  /// another account), and the box and the sticky tag start clean.
+  private func leaveDraft(to account: String?) async {
+    guard let owner = defaults.string(forKey: Self.draftOwnerKey), let account, draftRestored else { return }
+    if owner != account {
+      let left = Draft(text: draft, files: draftFiles, spot: spot, here: here, venue: venue, placeOff: placeOff)
+      let tags = Hashtags.merge(draftTags, stickyTag.map { [$0] } ?? [])
+      if let operation = left.operation(date: day, writtenAt: Timestamp.string(.now), tags: tags) {
+        // The phone is full: it stays in the box, and the next read tries.
+        guard (try? await outbox.enqueue(operation, account: owner)) != nil else {
+          problem = Self.notKept
+          return
+        }
+        waiting = await outbox.waiting
+      }
+      // The queue has the files now.
+      draftFiles = []
+      dropDraft()
+    }
+    defaults.removeObject(forKey: Self.draftOwnerKey)
   }
 
   private func endStamping() {

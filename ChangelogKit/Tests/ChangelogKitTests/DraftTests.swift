@@ -33,6 +33,39 @@ import Testing
     #expect(await DraftStore(file: store.file).load(filesIn: Outbox(file: root.appending(path: "Application Support/outbox.json"))) == draft)
   }
 
+  /// A draft left by an account whose token ended goes to the queue under
+  /// that account when another signs in, and is held there with its files.
+  @Test func aDraftLeftByAnotherAccountIsHeldForIt() async throws {
+    let (_, outbox, root) = place()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let photo = QueuedFile(type: "image/jpeg", name: "Photo 1.jpg", size: 4)
+    try outbox.keep(Data("jpeg".utf8), as: photo)
+    let garden = try Hashtags.spelling("garden").get()
+    let left = try #require(Draft(text: " Planted ", files: [photo]).operation(date: nil, writtenAt: "2026-10-29T07:45:00-05:00", tags: [garden]))
+    let item = try await outbox.enqueue(left, account: "ada")
+    #expect(item.isHeld(for: .account("bea")) && !item.isHeld(for: .account("ada")))
+    guard case .post(let post) = item.operation else { return #expect(Bool(false)) }
+    #expect(post.text == "Planted" && post.files == [photo] && post.tags == ["garden"])
+    let report = await outbox.flush(for: .account("bea")) { _ throws(APIError) in .deleted }
+    #expect(report.sent.isEmpty)
+    await outbox.sweep()
+    #expect(exists(photo, in: outbox))
+  }
+
+  /// Words alone are a plain note; a place turned off isn't sent; nothing
+  /// to keep is no note.
+  @Test func aDraftsWriteIsWhatItHolds() throws {
+    let stamp = "2026-10-29T07:45:00-05:00"
+    #expect(Draft(text: " hi ").operation(date: "2026-10-28", writtenAt: stamp, tags: []) == .note(text: "hi", date: "2026-10-28", writtenAt: stamp))
+    let spot = Spot(lat: 44.948, lon: -93.086, accuracyM: 20)
+    #expect(Draft(text: "hi", spot: spot, placeOff: true).operation(date: nil, writtenAt: stamp, tags: []) == .note(text: "hi", date: nil, writtenAt: stamp))
+    guard case .post(let post) = Draft(text: "hi", spot: spot, venue: "Corner Coffee").operation(date: nil, writtenAt: stamp, tags: []) else {
+      return #expect(Bool(false))
+    }
+    #expect(post.spot == spot && post.venue == "Corner Coffee" && post.place == nil)
+    #expect(Draft(text: "  ", spot: spot).operation(date: nil, writtenAt: stamp, tags: []) == nil)
+  }
+
   /// A moment's day and place come back with the draft, and a draft kept
   /// by the build before moments still reads.
   @Test func aMomentsDayAndPlaceOutliveTheApp() async throws {
