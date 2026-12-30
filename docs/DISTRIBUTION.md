@@ -100,11 +100,14 @@ bodies hold Jamie's contact details and the token, so they live in
    the notes.
 4. `scripts/testflight.sh --external` from main, then wait for the build
    to finish processing (`GET /v1/builds?filter[app]=<app id>`).
-5. `POST /v1/betaGroups` for the outside testers' group, add the build to
-   it (`POST /v1/betaGroups/<id>/relationships/builds`), and send it for
+5. Say what to test (`PATCH /v1/betaBuildLocalizations/<id>`, the build's
+   own), add the build to the outside testers' group
+   (`POST /v1/betaGroups/<id>/relationships/builds`), and send it for
    review (`POST /v1/betaAppReviewSubmissions`).
-6. Once it passes, invite the testers (`POST /v1/betaTesters`, by email),
-   or turn on the group's public link with a limit.
+6. Once it passes, the group's testers get it, and so does anyone who
+   opens its public link.
+
+Steps 1 to 3 and the group are done, so a later build takes only 4 to 6.
 
 ## 3. The App Store
 
