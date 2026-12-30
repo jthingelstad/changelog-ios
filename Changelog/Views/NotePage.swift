@@ -9,10 +9,12 @@ import SwiftUI
 struct NotePage: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.horizontalSizeClass) private var width
   @State private var note: NoteDetail
   @State private var editing = false
   @State private var confirmDelete = false
   @State private var gone = false
+  @State private var pageHeight = CGFloat.infinity
 
   init(note: NoteDetail) {
     _note = State(initialValue: note)
@@ -29,7 +31,7 @@ struct NotePage: View {
         }
         NoteLine(note: note)
         NoteWords(note: note, selectable: true)
-        ForEach(note.media ?? []) { NoteFileView(file: $0, note: note) }
+        ForEach(note.media ?? []) { NoteFileView(file: $0, note: note, tallest: width == .regular ? pageHeight * 0.65 : .infinity) }
         if let attachments = note.attachments, attachments > 0 {
           Text(attachments == 1 ? "Its email had 1 more file, not kept here. It's in the original email."
                : "Its email had \(attachments) more files, not kept here. They're in the original email.")
@@ -50,6 +52,7 @@ struct NotePage: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(20)
     }
+    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
     .background(Color.paper)
     .navigationTitle(Day.label(note.date, today: model.me?.today ?? note.date))
     .navigationBarTitleDisplayMode(.inline)
@@ -260,6 +263,8 @@ struct NoteThumb: View {
   @Environment(AppModel.self) private var model
   let file: NoteFileEntry
   let note: NoteDetail
+  /// The photo's own shape, once it is here: not every photo comes with one.
+  var shape: Binding<CGFloat?> = .constant(nil)
   @State private var image: UIImage?
   @State private var failed = false
 
@@ -283,6 +288,7 @@ struct NoteThumb: View {
       guard !Task.isCancelled, model.readingOpen || note.mine == true else { return }
       image = data.flatMap(UIImage.init(data:))
       failed = image == nil
+      if let size = image?.size, size.height > 0 { shape.wrappedValue = size.width / size.height }
     }
   }
 }
@@ -294,6 +300,10 @@ private struct NoteFileView: View {
   @Environment(AppModel.self) private var model
   let file: NoteFileEntry
   let note: NoteDetail
+  /// The most height a photo takes, so all of it shows at once on iPhone Duo,
+  /// open. On any other iPhone a photo is as wide as the page.
+  let tallest: CGFloat
+  @State private var shape: CGFloat?
   @State private var previewing: URL?
   @State private var download: Task<Void, Never>?
   @State private var failed = false
@@ -305,7 +315,8 @@ private struct NoteFileView: View {
       } else {
         Button { open() } label: {
           if file.kind == "image" {
-            NoteThumb(file: file, note: note).aspectRatio(aspect, contentMode: .fit).frame(maxWidth: .infinity)
+            NoteThumb(file: file, note: note, shape: $shape)
+              .aspectRatio(aspect, contentMode: .fit).frame(maxWidth: tallest * aspect)
           } else {
             Label(title, systemImage: "doc").face(.action).foregroundStyle(Color.cobalt)
           }
@@ -342,6 +353,7 @@ private struct NoteFileView: View {
   }
 
   private var aspect: CGFloat {
+    if let shape { return shape }
     guard let width = file.thumb?.width, let height = file.thumb?.height, width > 0, height > 0 else { return 4.0 / 3.0 }
     return CGFloat(width) / CGFloat(height)
   }
