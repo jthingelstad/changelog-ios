@@ -8,8 +8,7 @@
 #   scripts/testflight.sh --external    a build outside testers can get too,
 #                                       once Apple's Beta App Review passes it
 #
-# Every --external upload is Jamie's call (docs/DISTRIBUTION.md); the
-# standing go covers internal builds of main alone.
+# Every upload is Jamie's call, internal ones too (docs/DISTRIBUTION.md).
 #
 # Needs the developer account signed in to Xcode (Settings > Accounts), its
 # team in Config/Signing.local.xcconfig, and the app made in App Store
