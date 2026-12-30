@@ -1,9 +1,8 @@
 /// The app's icons, from the 2026-11-01 icon study (scripts/make_icons.sh,
 /// which names the sets in the app's asset catalog by these raw values):
-/// Versions, and four editions for Supporting Members of the Weekly Thing
-/// (Jamie, 2026-11-01: "Approved: Changelog member icons unlock for
-/// Supporting Members"). `/v1/me`'s `supporting_member` (API 1.12.0) says
-/// who may choose them.
+/// Versions, and four editions. Everyone chooses among all five (Jamie,
+/// 2026-12-29); until then the four were for Supporting Members of the Weekly
+/// Thing, which App Review guideline 3.1.1 doesn't allow.
 public enum AppIcon: String, CaseIterable, Identifiable, Sendable {
   case versions = "AppIcon"
   case paper = "AppIcon-Paper"
@@ -29,16 +28,5 @@ public enum AppIcon: String, CaseIterable, Identifiable, Sendable {
 
   public static func named(_ name: String?) -> AppIcon {
     name.flatMap(AppIcon.init(rawValue:)) ?? .versions
-  }
-
-  /// The icons a picker offers. A member chooses among all five. Anyone else
-  /// sees nothing, and nothing about them, since the app may not point to
-  /// buying outside it (docs/API.md in Release Notes), unless an icon chosen
-  /// as a member is still on: then that one and Versions, to go back. A
-  /// lapsed membership never changes the icon by itself, since iOS shows an
-  /// alert whenever it changes, which should only ever follow a tap.
-  public static func offered(member: Bool, current: AppIcon) -> [AppIcon] {
-    if member { return allCases }
-    return current == .versions ? [] : [.versions, current]
   }
 }

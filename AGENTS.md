@@ -286,7 +286,7 @@ there first, never work around it here.
 
 The app icons come from the 2026-11-01 icon study in
 `docs/design/icon-study-2026-11-01/`: "Versions", three folded v marks on ink
-navy (`AppIcon`), and four Supporting Member editions (`AppIcon-Paper`,
+navy (`AppIcon`), and four editions (`AppIcon-Paper`,
 `-Copper`, `-Terminal`, `-Afterglow`, named in
 `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`). `sh scripts/make_icons.sh`
 rebuilds the sets from the study, with a small `<set>-Preview` image beside
@@ -298,18 +298,15 @@ widgets) is Versions too: `BrandMark` in `Theme/Theme.swift` draws
 `Theme/Brand.xcassets`' `BrandMark` as a rounded tile, in the app, its
 widgets and its share extension alike. It replaced the drawn Release Notes
 mark (a v, a dot and two lines) on 2026-11-01, when Jamie found the old logo
-still inside the app. It stays Versions whichever icon a member chose.
+still inside the app. It stays Versions whichever icon is chosen.
 
 Settings, "App icon" (`Changelog/Views/AppIconSection.swift`, the list in
-ChangelogKit's `AppIcon`) offers the five to Supporting Members of the
-Weekly Thing: `/v1/me`'s `supporting_member` (API 1.12.0), which Release
-Notes gives its administrator too (Jamie, 2026-11-01: "Approved: Changelog
-member icons unlock for Supporting Members", knowing App Review guideline
-3.1.1 limits unlocking a feature for an outside membership). Anyone else
-sees no section and no word of membership, and the app never links to
-joining. A lapsed member keeps the icon they chose, with only it and
-Versions offered: iOS shows an alert whenever the icon changes, so it
-changes only on a tap.
+ChangelogKit's `AppIcon`) offers all five to everyone (Jamie, 2026-12-29,
+for the App Store: "Approved: Changelog App Store steps 1 and 2, with calls 1
+to 4 as recommended"). They were Supporting Members' from 2026-11-01, and App
+Review guideline 3.1.1 wants anything unlocked in an app sold in it. The app
+never speaks of membership or links to it. iOS shows an alert whenever the
+icon changes, so it changes only on a tap.
 
 ## Building
 

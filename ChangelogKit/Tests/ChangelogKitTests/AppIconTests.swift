@@ -2,18 +2,8 @@ import Testing
 @testable import ChangelogKit
 
 @Suite struct AppIconTests {
-  @Test func aMemberChoosesAmongAllFive() {
-    for current in AppIcon.allCases {
-      #expect(AppIcon.offered(member: true, current: current) == [.versions, .paper, .copper, .terminal, .afterglow])
-    }
-  }
-
-  @Test func anyoneElseSeesNothing() {
-    #expect(AppIcon.offered(member: false, current: .versions).isEmpty)
-  }
-
-  @Test func aLapsedMemberKeepsTheirIconAndCanGoBack() {
-    #expect(AppIcon.offered(member: false, current: .copper) == [.versions, .copper])
+  @Test func thePickerOffersAllFiveInOrder() {
+    #expect(AppIcon.allCases == [.versions, .paper, .copper, .terminal, .afterglow])
   }
 
   @Test func namesMatchTheAssetCatalog() {

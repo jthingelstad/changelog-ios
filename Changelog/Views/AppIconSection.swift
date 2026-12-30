@@ -2,18 +2,15 @@ import ChangelogKit
 import SwiftUI
 import UIKit
 
-/// Settings' App icon section: the icons `AppIcon.offered` gives, each a
-/// tap from being the app's.
+/// Settings' App icon section: every icon, each a tap from being the app's.
 struct AppIconSection: View {
-  let member: Bool
   @State private var current = AppIcon.named(UIApplication.shared.alternateIconName)
   @State private var problem: String?
 
   var body: some View {
-    let offered = AppIcon.offered(member: member, current: current)
-    if UIApplication.shared.supportsAlternateIcons, !offered.isEmpty {
+    if UIApplication.shared.supportsAlternateIcons {
       Section {
-        ForEach(offered) { icon in
+        ForEach(AppIcon.allCases) { icon in
           Button {
             Task { await choose(icon) }
           } label: {
@@ -36,11 +33,7 @@ struct AppIconSection: View {
       } header: {
         SectionHead("App icon")
       } footer: {
-        if let problem {
-          SectionNote(problem, problem: true)
-        } else if member {
-          SectionNote("Four more for Supporting Members of the Weekly Thing, with thanks.")
-        }
+        if let problem { SectionNote(problem, problem: true) }
       }
     }
   }

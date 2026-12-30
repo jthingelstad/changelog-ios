@@ -188,16 +188,15 @@ final class ChangelogUITests: XCTestCase {
     XCTAssertTrue(build.label.contains(", build "), build.label)
   }
 
-  /// The dev server's account is its administrator, which `/v1/me` counts
-  /// as a Supporting Member (API 1.12.0): Settings offers all five icons,
-  /// and choosing one makes it the app's, after iOS's own alert.
+  /// Settings offers all five icons to everyone, and choosing one makes it
+  /// the app's, after iOS's own alert.
   @MainActor func testAppIcons() throws {
     let app = launch()
     hideKeyboard(app)
     app.tabBars.buttons["Settings"].tap()
     let copper = app.buttons["app-icon-Copper"], versions = app.buttons["app-icon-Versions"]
     for _ in 0..<6 where !copper.exists || !copper.isHittable { app.swipeUp() }
-    expect(copper, "a member is offered the icons", in: app)
+    expect(copper, "Settings offers the icons", in: app)
     for name in ["Versions", "Paper", "Copper", "Terminal", "Afterglow"] {
       XCTAssertTrue(app.buttons["app-icon-\(name)"].exists, name)
     }
