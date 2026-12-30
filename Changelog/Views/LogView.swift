@@ -168,7 +168,7 @@ struct LogView: View {
       .paperList()
       .navigationTitle("Changelog")
       .toolbar(.hidden, for: .navigationBar)
-      .refreshable { await model.refresh() }
+      .pullToRefresh { await model.refresh() }
       // The box takes the keyboard as Log opens, and the keyboard covers the
       // tabs: scrolling puts it away.
       .scrollDismissesKeyboard(.immediately)
