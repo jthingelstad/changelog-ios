@@ -110,7 +110,7 @@ struct ActivityView: View {
       .paperList()
       .navigationTitle("Activity")
       .toolbar(.hidden, for: .navigationBar)
-      .refreshable { await load() }
+      .pullToRefresh { await load() }
       .task(id: filter) {
         if cameBack {
           cameBack = false

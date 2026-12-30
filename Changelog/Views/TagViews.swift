@@ -259,7 +259,7 @@ struct TagsPage: View {
     }
     .paperList()
     .navigationTitle("Tags")
-    .refreshable { await read() }
+    .pullToRefresh { await read() }
     .task(id: model.changes) { await read() }
   }
 
@@ -336,7 +336,7 @@ struct TagPage: View {
     .paperList()
     .navigationTitle(route.name)
     .navigationBarTitleDisplayMode(.inline)
-    .refreshable { await read() }
+    .pullToRefresh { await read() }
     .task(id: model.changes &+ model.checkInChanges) { await read() }
   }
 

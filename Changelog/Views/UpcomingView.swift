@@ -99,7 +99,7 @@ struct UpcomingView: View {
       .paperList()
       .navigationTitle("Upcoming")
       .toolbar(.hidden, for: .navigationBar)
-      .refreshable {
+      .pullToRefresh {
         // Not read yet who this is (offline at launch): read that first.
         if model.me == nil { await model.refresh() } else { await load() }
       }

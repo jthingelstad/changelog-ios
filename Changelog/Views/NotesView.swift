@@ -231,7 +231,7 @@ private struct NotesList: View {
     }
     .paperList()
     .scrollDismissesKeyboard(.immediately)
-    .refreshable {
+    .pullToRefresh {
       await model.refresh()
       await first()
     }
@@ -606,7 +606,7 @@ struct DayPage: View {
     .paperList()
     .navigationTitle(Day.label(date, today: model.me?.today ?? date))
     .navigationBarTitleDisplayMode(.inline)
-    .refreshable { await read() }
+    .pullToRefresh { await read() }
     .task(id: model.changes) { await read() }
   }
 
