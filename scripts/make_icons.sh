@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes the app icon sets from the 2026-11-01 icon study
 # (docs/design/icon-study-2026-11-01): the primary "Versions" icon and the
-# four Supporting Member editions. Each is the study's 1254 pixel master,
+# four other editions. Each is the study's 1254 pixel master,
 # resized to 1024 by sips, opaque sRGB. sips writes a fresh file, so the
 # masters' content credentials chunk does not travel into the app.
 # Beside each set, a 132 pixel <set>-Preview image for Settings' picker
