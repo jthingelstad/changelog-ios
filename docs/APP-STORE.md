@@ -1,26 +1,30 @@
 # The App Store listing (draft)
 
-Every word here is a draft for Jamie to edit. Nothing is in App Store Connect
-yet, and entering it, uploading a build and submitting are each Jamie's call
+The name, the subtitle and the main category are Jamie's (2026-12-30) and in App
+Store Connect. Every other word is a draft for Jamie to edit, and entering it,
+uploading a build and submitting are each Jamie's call
 ([From TestFlight to the App Store](DISTRIBUTION.md)). Field limits are Apple's.
 
 ## The listing
 
-**Name** (30): `Changelog for Release Notes`
+**Name** (30): `Changelog: Your Daily Journal`
 
-**Subtitle** (30): `Quick notes, numbered days`
+**Subtitle** (30): `Notes, places and countdowns`
+
+The old name, Changelog for Release Notes, read as a developer's tool to anyone
+who didn't know Release Notes. The name under the icon stays Changelog.
 
 **Promotional text** (170, changes without a review):
 
-> What changed today? Write a line and Commit. Changelog puts it in today's
-> release notes, with your photos, your voice and where you were.
+> What changed today? Write a line and tap Commit. Changelog keeps it in your
+> journal, with your photos, your voice and where you were.
 
 **Description** (4,000):
 
 ```text
-What changed today? Write a line, tap Commit, and it's kept.
+Changelog is a daily journal for what changed today. Write a line, add a photo, your voice or where you are, and it's kept.
 
-Changelog is the iPhone app for Release Notes, the daily email that numbers your life like software. Born on March 2, 1985, you're 4.1.302 today: four decades, one year and 302 days. Tomorrow ships 4.1.303. Each day you write what changed, and each morning's email brings some of it back.
+Every day has a number, and it's yours. Born on March 2, 1985, you're version 4.1.302 today: four decades, one year and 302 days. Tomorrow you're 4.1.303, and your journal is the record of what changed in each one.
 
 THE FAST WAY IN
 • Log opens on today's version, ready for a line.
@@ -46,17 +50,20 @@ Turn them on, and the places you stop are added to your Activity, to name and wr
 YOURS
 No ads and no tracking. Export everything, or delete your account, any time.
 
+WITH RELEASE NOTES
+Your journal is kept in Release Notes, the service behind Changelog. Read and write it on the web too, and get an email each morning with your new number and some of what you've written before.
+
 WHAT YOU NEED
 A Release Notes account, which is free and comes with a subscription to the Weekly Thing, Jamie Thingelstad's free email newsletter. You can sign up for both from the app.
 ```
 
-**Keywords** (100 bytes; the name's words count already):
-`journal,diary,daily,log,voice memo,photo,birthday,reminder,memory,check-in,widget,timeline`
+**Keywords** (100 bytes; the name's and subtitle's words count already):
+`diary,log,voice memo,photo,birthday,reminder,memory,check-in,widget,timeline,private,map,trip`
 
 | Field | Answer |
 | --- | --- |
-| Primary category | Productivity |
-| Secondary category | Lifestyle |
+| Primary category | Lifestyle |
+| Secondary category | Productivity |
 | Price | Free, with nothing to buy |
 | Support URL | `https://notes.yourversionnumber.com/guide/changelog/` |
 | Marketing URL | `https://notes.yourversionnumber.com/` |
