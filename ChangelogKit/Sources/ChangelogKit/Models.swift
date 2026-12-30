@@ -27,8 +27,8 @@ public struct Me: Codable, Sendable, Equatable {
   /// from a server before 1.4.0.
   public var account: String? = nil
   /// Whether the account gets what Supporting Members of the Weekly Thing
-  /// get (API 1.12.0): the app's other icons. Nil from a server before
-  /// 1.12.0, which reads as no.
+  /// get (API 1.12.0). Nothing in the app depends on it since the icons
+  /// became everyone's. Nil from a server before 1.12.0, which reads as no.
   public var supportingMember: Bool? = nil
   /// The weeks and days lived today (API 1.13.0), as Release Notes' Today
   /// page and morning email write them. Nil from a server before 1.13.0.

@@ -110,15 +110,10 @@ bodies hold Jamie's contact details and the token, so they live in
 
 On top of the above:
 
-- **The listing:** name, subtitle, description, keywords, category
-  (Productivity), the guide as the support page, the privacy page, the age
-  rating questionnaire, and free.
-- **Screenshots** from a simulator on the dev server's fictional account,
-  never a real one: this repo's rule, and the store's.
-- **App Privacy**, the answers on the store page: what the app sends to
-  Release Notes, linked to the person (notes, photos, voice memos and
-  files, and the spot where a note was written when Here is on). No
-  tracking.
+- **The listing, the age rating, the privacy answers and the review notes**
+  are drafted in [APP-STORE.md](APP-STORE.md), for Jamie to edit.
+- **Screenshots** from a simulator on a fictional account, never a real one:
+  this repo's rule, and the store's. `scripts/store-screenshots.sh` makes them.
 - **The same review sign-in.** Settings has "Delete your account", which
   opens the web's page for it, and "Privacy", the privacy page (so does
   the sign-in screen).
@@ -130,8 +125,8 @@ the last, which Changelog's daily version is.
 
 - Whether the App Store takes 0.0.0 as well as TestFlight did. The first
   submission says.
-- Jamie's calls: who the outside testers are, the listing's words and the
-  privacy answers, and when the App Store comes. Outside testers, the
-  review account and the review contact are approved (Jamie, 29 October
-  2026); the test information and review details are in App Store
-  Connect.
+- Jamie's calls: who the outside testers are, the listing's words and
+  the privacy answers (drafted in [APP-STORE.md](APP-STORE.md)), and
+  when the App Store comes. Outside testers, the review account and the
+  review contact are approved (Jamie, 29 October 2026); the test
+  information and review details are in App Store Connect.

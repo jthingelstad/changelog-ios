@@ -376,10 +376,15 @@ either an App Store Connect API key, which works from any shell (an Admin
 team key, its ids in `Config/AppStoreConnect.local`, which git ignores; the
 script says how), or Xcode's sign-in, which a background process can't
 reach (run it from Terminal: an agent `open`s a `.command` file). The key,
-its ids and the team never go in this repo. Each target has a `PrivacyInfo.xcprivacy` naming why it uses Apple's required-reason APIs
+its ids and the team never go in this repo. Each target has a
+`PrivacyInfo.xcprivacy` naming why it uses Apple's required-reason APIs
 (defaults, file dates); a new use of one of those goes there too, or App
-Store Connect refuses the build. `ITSAppUsesNonExemptEncryption` is false:
-the app's only encryption is HTTPS. `docs/PHONE-TEST.md` is the pass by
-hand each build gets on a real phone (and an Android version's list of
-what it must do); `docs/DISTRIBUTION.md` is the way to outside testers and
-the App Store, each step Jamie's call.
+Store Connect refuses the build. The app's and the share extension's also say
+what they collect, as the store page's privacy answers do
+(`docs/APP-STORE.md`): a new kind of data goes in both.
+`ITSAppUsesNonExemptEncryption` is false: the app's only encryption is HTTPS.
+`docs/PHONE-TEST.md` is the pass by hand each build gets on a real phone (and
+an Android version's list of what it must do); `docs/DISTRIBUTION.md` is the
+way to outside testers and the App Store, each step Jamie's call;
+`docs/APP-STORE.md` is the listing's draft, and `scripts/store-screenshots.sh`
+makes its screenshots.
