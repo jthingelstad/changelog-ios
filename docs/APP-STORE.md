@@ -104,17 +104,17 @@ except the page counts.
 | Coarse Location | the city given at sign-up, for the time zone and the weather |
 | Photos or Videos | photos on a note |
 | Audio Data | voice memos |
-| Other User Content | notes, tags, PDFs and Upcoming dates |
-| Health, Fitness | only what a journaling suggestion puts in a note: a workout, steps, how someone felt |
+| Other User Content | notes, tags, PDFs and Upcoming dates, with any words a journaling suggestion adds to a note |
 | Other Data Types | the birthday given at sign-up, which numbers the days |
 | Product Interaction | page counts on the sign-in pages, by Tinylytics: **not linked**, for Analytics |
 
-Two are judgment calls, both answered the careful way:
+Two are judgment calls:
 
-- **Health and Fitness.** The app never reads HealthKit. A suggestion the
-  person picks becomes words in the draft, and goes only on Commit. Leaving
-  the two off is defensible; saying them is safer, and the app's privacy
-  manifest already does.
+- **Health and Fitness are left off** (Jamie, 2026-12-31: "It suggests a level
+  of data access that is completely not the case. We never request a
+  connection to the health app"). The app never asks for the Health app's data.
+  A suggestion the person picks, such as a workout, becomes words in the
+  draft and goes only on Commit, so it is Other User Content.
 - **Page counts.** Only a page's path is sent, with no cookie and nothing that
   names anyone. It still leaves the phone and is kept.
 
